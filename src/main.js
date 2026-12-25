@@ -575,26 +575,31 @@ function groundCol(kind, tx, ty, m) {
 const TEXW = TILE * 2.6;
 // Each ground painting is washed once a month with its season (and darker outside the Reach), then laid as a pattern.
 const GTEX = new Map();
+// The canvases are made once and painted again each month, never thrown away: some browsers (Safari above
+// all) give canvas memory back slowly, and a fresh set every month could run a long session out of it.
 let gtexMonth = -1;
+const AVG = (() => { if (typeof document === 'undefined') return null; const t = document.createElement('canvas'); t.width = t.height = 16; return t; })();
 function gtex(n, m, dark, out) {
-  if (m !== gtexMonth) { GTEX.clear(); gtexMonth = m; }
+  if (m !== gtexMonth) { for (const g of GTEX.values()) g.month = -1; gtexMonth = m; }
   const key = `${n}|${dark}|${out}`;
-  if (GTEX.has(key)) return GTEX.get(key);
+  const had = GTEX.get(key);
+  if (had && had.month === m) return had;
   const im = art(n); if (!im) return null;
   const sz = im.naturalWidth;
-  const c = document.createElement('canvas'); c.width = c.height = sz;
-  const x = c.getContext('2d'); x.drawImage(im, 0, 0);
+  const c = had ? had.canvas : document.createElement('canvas');
+  if (!had) { c.width = c.height = sz; }
+  const x = c.getContext('2d'); x.globalAlpha = 1; x.clearRect(0, 0, sz, sz); x.drawImage(im, 0, 0);
   const snow = m === 9 || m === 10, dead = n === 'lr-gr-wither', rock = n === 'lr-gr-rock';
   const wash = (col, a) => { if (a > 0) { x.globalAlpha = a; x.fillStyle = col; x.fillRect(0, 0, sz, sz); x.globalAlpha = 1; } };
   if (snow) wash('#e7ebe9', dead ? 0.55 : rock ? 0.7 : 0.84);
   else if (!dead && !rock) wash(GRASS[m], m === 11 ? 0.5 : m >= 6 ? 0.42 : 0.22);
   if (dark === 'forest') wash('#14280f', 0.38); else if (dark === 'wild') wash('#0c0a06', 0.2);
   if (out) wash('#1a120b', 0.32);
-  const t = document.createElement('canvas'); t.width = t.height = 16;
-  const tx = t.getContext('2d'); tx.drawImage(c, 0, 0, 16, 16);
+  const tx = AVG.getContext('2d'); tx.clearRect(0, 0, 16, 16); tx.drawImage(c, 0, 0, 16, 16);
   const d = tx.getImageData(0, 0, 16, 16).data; const avg = [0, 0, 0];
   for (let i = 0; i < d.length; i += 4) { avg[0] += d[i]; avg[1] += d[i + 1]; avg[2] += d[i + 2]; }
-  const g = { pat: ctx.createPattern(c, 'repeat'), size: sz, solid: `rgb(${avg.map((v) => Math.round(v / 256)).join(',')})` };
+  const g = had || { canvas: c, size: sz };
+  g.pat = ctx.createPattern(c, 'repeat'); g.solid = `rgb(${avg.map((v) => Math.round(v / 256)).join(',')})`; g.month = m;
   GTEX.set(key, g);
   return g;
 }
@@ -753,6 +758,21 @@ function drawBand(c, wx, wy, b, col) {
   else if (b.hp < 60) tag(c, wx, wy - 36, 'hurt', '#8a3b24');
   c.restore();
 }
+// An eyrie whose Augers circle it, near enough to see: worth drawing smoothly.
+function eyrieInView() {
+  for (const e of S.eyries) { if (e.cleared) continue; const p = proj((e.x + 0.5) * TILE, (e.y + 1) * TILE); if (p && p[2] > 0.2 && p[0] > -60 && p[0] < viewW() + 60 && p[1] < H + 60) return true; }
+  return false;
+}
+function bandGhost(c, wx, wy, b, col) {
+  c.save(); c.translate(wx, wy); c.scale(1.4, 1.4); c.translate(-wx, -wy);
+  c.globalAlpha = 0.55;
+  c.strokeStyle = col; c.lineWidth = 2; c.beginPath(); c.ellipse(wx, wy, 12, 4.5, 0, 0, Math.PI * 2); c.stroke();
+  c.strokeStyle = 'rgba(245,236,214,.9)'; c.lineWidth = 1; c.beginPath(); c.ellipse(wx, wy, 13.5, 5.2, 0, 0, Math.PI * 2); c.stroke();
+  pieceW(c, ['lr-banner-blue', 'lr-banner-red', 'lr-banner-green'][BAND_COL.indexOf(col)] || 'lr-banner-blue', wx - 10, wy + 1, 14);
+  c.globalAlpha = 1;
+  tag(c, wx + 2, wy - 30, `${b.name.replace(/^The /, '')} · ${b.men}`, col);
+  c.restore();
+}
 function propsFor(kind, tx, ty, list) {
   const px = tx * TILE, py = ty * TILE;
   if (kind === 'forest') { list.push(...trees(tx, ty)); return; }
@@ -885,6 +905,8 @@ function draw() {
     if (it.tuft && (camY() - it.foot > 800 || camY() - it.foot < 150)) continue;
     if (upright(ctx, it.x, it.foot)) it.fn(ctx, m);
   }
+  // bands stay visible behind buildings: their ring and standard are drawn again, faintly, over everything
+  S.bands.forEach((b, i) => { const [wx, wy] = lerp(b); if (upright(ctx, wx, wy)) bandGhost(ctx, wx, wy, b, BAND_COL[i % 3]); });
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   // haze along the horizon
   const hy = painted ? farY : hz;
@@ -916,7 +938,10 @@ for (const n of ['hs-pine', 'hs-pine2', 'fx-pebbles', 'fx-tuft', 'fg-militia', '
   'lr-counting', 'lr-counting2', 'lr-counting3', 'lr-market', 'lr-market2', 'lr-market3', 'lr-keep', 'lr-farm', 'lr-farm2', 'lr-forge', 'lr-forge2', 'lr-forge3',
   'lr-dock', 'lr-dock2', 'lr-dock3', 'lr-roofs', 'lr-roofs2', 'lr-roofs3', 'lr-hall', 'lr-hall2', 'lr-hall3', 'lr-site', 'lr-eyrie', 'lr-eyrie2',
   'lr-auger-fly', 'lr-auger-fly2', 'lr-scaffold', 'lr-deadpine', 'lr-deadtree', 'lr-snowpine', 'lr-rocks', 'lr-banner-blue', 'lr-banner-red', 'lr-banner-green',
-  'lr-feast', 'lr-stooks']) { const im = new Image(); im.src = `art/${n}.webp`; im.onload = () => { dirty = true; }; ART[n] = im; }
+  'lr-feast', 'lr-stooks']) { const im = new Image(); im.src = `art/${n}.webp`; im.onload = artLoaded; ART[n] = im; }
+// once every painted piece is in, the side panel's icons are drawn again with them
+let artLeft = 0, rosterTimer = 0;
+function artLoaded() { dirty = true; if (--artLeft <= 0 && typeof buildRoster === 'function') { clearTimeout(rosterTimer); rosterTimer = setTimeout(() => { ICONS.clear(); buildRoster(); if (S) panel(); }, 50); } }
 const art = (n) => { const im = ART[n]; return im && im.complete && im.naturalWidth ? im : null; };
 const SNOWY = {};
 function snowy(n) {
@@ -962,19 +987,33 @@ function paintedBuilding(c, kind, level, px, py, m) {
 const heroImg = (h) => { const im = document.createElement('img'); im.src = `art/pt-${h}.webp`; im.alt = G.HEROES[h].name; im.className = 'hpt'; return im; };
 
 // A building drawn small, for the build menu.
+// Each icon is drawn once into one shared canvas and kept as a picture, because the menus are drawn
+// again several times a second while the game runs, and a new canvas each time used up memory.
+const ICONS = new Map();
+let iconCv = null;
 function iconFor(kind, level = 0) {
-  const c = document.createElement('canvas');
+  const m = month(), winter = m === 9 || m === 10;
+  const n = BART[kind] && BART[kind][level];
+  const key = `${kind}|${level}|${winter ? 1 : 0}|${n && art(n) ? 1 : 0}|${art('lr-farm') ? 1 : 0}`;
+  let url = ICONS.get(key);
+  if (!url) { url = drawIcon(kind, level, m); ICONS.set(key, url); }
+  const im = document.createElement('img'); im.src = url; im.alt = ''; im.width = 46; im.height = 40; im.className = 'ic';
+  return im;
+}
+function drawIcon(kind, level, m) {
   const s = Math.min(3, window.devicePixelRatio || 1);
+  if (!iconCv) iconCv = document.createElement('canvas');
+  const c = iconCv;
   c.width = 46 * s; c.height = 40 * s;
   const x = c.getContext('2d');
+  x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, c.width, c.height);
   x.scale(s, s);
   const z = 40 / (TILE * (G.sizeOf(kind)));
   x.translate(3, 0); x.scale(z, z);
-  const m = month();
   if (kind === 'woodcut' && !art('lr-woodcut')) drawTile(x, 0, 0, 'grass', m);
   drawBuilding(x, kind, level, 0, 0, m);
   if (kind === 'field' && level > 0) pieceW(x, BART.field[level], TILE * 0.5, TILE * 0.95, TILE * 0.9, m);
-  return c;
+  return c.toDataURL('image/png');
 }
 
 // ---------- the top bar ----------
@@ -1235,8 +1274,7 @@ function buildPop(x, y) {
       if (!nb) return;
       Snd.play('build');
       toast(def.quarter ? `Work begins on the ${def.name.toLowerCase()}. ${G.HEROES[def.hero].name} comes when it is done.` : `Work begins on a ${def.name.toLowerCase()}.`, 'info');
-      coachNext('built');
-      save(); dirty = true; hud(); renderPop();
+      save(); dirty = true; hud(); renderPop(); guideTick();
     });
     grid.append(o);
   }
@@ -1311,7 +1349,7 @@ function buildingPop(b) {
     up.disabled = busy || !G.canAfford(S, next.cost);
     if (busy) { up.replaceChildren('Work under way'); }
   }
-  up.addEventListener('click', () => { if (G.upgrade(S, b)) { Snd.play('upgrade'); toast(`Work begins on the ${next.name.toLowerCase()}.`, 'info'); save(); dirty = true; hud(); renderPop(); } });
+  up.addEventListener('click', () => { if (G.upgrade(S, b)) { Snd.play('upgrade'); setTimeout(guideTick, 50); toast(`Work begins on the ${next.name.toLowerCase()}.`, 'info'); save(); dirty = true; hud(); renderPop(); } });
   const de = el('button', 'bb', demolishArm === b.id && performance.now() < demolishAt ? 'Tap again' : 'Demolish');
   de.addEventListener('click', () => {
     if (demolishArm === b.id && performance.now() < demolishAt) {
@@ -1407,7 +1445,7 @@ function foePop(f) {
   const fb = freeBand(f.x, f.y);
   const send = el('button', 'gb', fb ? `Send ${fb.name}` : 'No band ready');
   send.disabled = !fb;
-  send.addEventListener('click', () => { if (G.sendBand(S, fb, f.x, f.y, { kind: 'foe', id: f.id })) { Snd.play('march'); toast(`${fb.name} marches out.`, 'info'); save(); closePop(); } });
+  send.addEventListener('click', () => { if (G.sendBand(S, fb, f.x, f.y, { kind: 'foe', id: f.id })) { Snd.play('march'); guideState().sent = 1; toast(`${fb.name} marches out.`, 'info'); save(); closePop(); } });
   acts.append(send);
   body.append(acts);
   showPop('bld', [header(F.name, f.kind === 'augers' ? 'Raiders' : 'The Processed'), body]);
@@ -1423,7 +1461,7 @@ function eyriePop(e) {
   const fb = freeBand(e.x, e.y);
   const send = el('button', 'gb', e.cleared ? 'Broken' : fb ? `Send ${fb.name}` : 'No band ready');
   send.disabled = e.cleared || !fb;
-  send.addEventListener('click', () => { if (G.sendBand(S, fb, e.x + 0.5, e.y + 1.1, { kind: 'eyrie', id: e.id })) { Snd.play('march'); toast(`${fb.name} marches on the eyrie.`, 'info'); save(); closePop(); } });
+  send.addEventListener('click', () => { if (G.sendBand(S, fb, e.x + 0.5, e.y + 1.1, { kind: 'eyrie', id: e.id })) { Snd.play('march'); guideState().sent = 1; toast(`${fb.name} marches on the eyrie.`, 'info'); save(); closePop(); } });
   acts.append(send);
   body.append(acts);
   showPop('bld', [header('Auger eyrie', e.cleared ? 'Broken' : 'Raiders\u2019 nest'), body]);
@@ -1516,6 +1554,7 @@ function tap(sx, sy) {
       if (u && u.type === 'foe') { const f = S.foes.find((o) => o.id === u.id); ok = G.sendBand(S, b, f.x, f.y, { kind: 'foe', id: f.id }); }
       else if (u && u.type === 'eyrie') { const e = S.eyries.find((o) => o.id === u.id); ok = !e.cleared && G.sendBand(S, b, e.x + 0.5, e.y + 1.1, { kind: 'eyrie', id: e.id }); }
       else if (sy > horizon() + 2) { const [wx, wy] = toWorld(sx, sy); const x = wx / TILE, y = wy / TILE; if (G.tileAt(S, Math.floor(x), Math.floor(y))) ok = G.sendBand(S, b, x, y); }
+      if (ok) guideState().sent = 1;
       if (ok) { toast(`${b.name} marches out.`, 'info'); save(); }
       closePop(); dirty = true; return;
     }
@@ -1719,7 +1758,7 @@ function showCard(nodes, closable, cls) {
   if (closable) { const x = el('button', 'x'); x.setAttribute('aria-label', 'Close'); x.addEventListener('click', hideCard); card.prepend(x); }
   veil.hidden = false; dirty = true; document.body.classList.add('carded');
 }
-function hideCard() { veil.hidden = true; cardOpen = false; dirty = true; document.body.classList.remove('carded'); sceneMusic = null; Snd.stopVoice(); Snd.setDuck(null); pickMusic(); }
+function hideCard() { veil.hidden = true; cardOpen = false; dirty = true; document.body.classList.remove('carded'); sceneMusic = null; Snd.stopVoice(); Snd.setDuck(null); pickMusic(); if (S) { guideShown = null; guideTick(true); } }
 // A card that has its own music (a hero's theme, Ouldeon's, the year's ledger) and maybe a voiced line.
 let sceneMusic = null, sceneLock = false;
 function scene(track, line) { sceneLock = true; sceneMusic = track; Snd.setDuck('scene'); pickMusic(); if (line) setTimeout(() => { if (cardOpen) Snd.voice(line); }, 450); }
@@ -1774,17 +1813,18 @@ function soundRow() {
   const sw = (label, on, flip) => { const o = el('button', 'sw' + (on() ? ' on' : ''), label); o.setAttribute('aria-pressed', on() ? 'true' : 'false');
     o.addEventListener('click', () => { flip(); o.classList.toggle('on', on()); o.setAttribute('aria-pressed', on() ? 'true' : 'false'); musicUi(); }); return o; };
   r.append(sw('Music', Snd.musicOn, Snd.toggleMusic), sw('Effects', Snd.fxOn, Snd.toggleFx), sw('Voices', Snd.voicesOn, Snd.toggleVoices));
+  if (S) r.append(sw('Guide', guideOn, toggleGuide));
   return r;
 }
 function showMenu() {
   if (!S) return;
   const b = el('div', 'cbtns');
   b.append(btn('big', 'Back to the Reach', hideCard));
-  b.append(btn('big bone', 'Your charter', showCharter));
-  b.append(btn('big bone', 'Help', showHelp));
+  const pair = (...xs) => { const r = el('div', 'pair'); r.append(...xs); return r; };
+  b.append(pair(btn('big bone half', 'Your charter', showCharter), btn('big bone half', 'Building tree', () => showTree('b'))));
+  b.append(pair(btn('big bone half', 'Help', showHelp), btn('big bone half', 'Save to a file', exportSave)));
   b.append(soundRow());
   b.append(libraryBtn());
-  b.append(btn('big bone', 'Save to a file', exportSave));
   b.append(btn('big bone', 'Load from a file', pickFile));
   b.append(btn('big bone', newArm ? 'Tap again to start over' : 'Start a new Reach', () => {
     if (newArm) { newArm = 0; begin(G.newGame()); } else { newArm = 1; showMenu(); setTimeout(() => { newArm = 0; }, 3000); }
@@ -1848,7 +1888,7 @@ function showRoads() {
     const R = G.ROADS[k];
     const o = el('button', 'road');
     o.append(artImg('road-' + k, 'med'), el('b', null, R.name), el('span', null, R.goal), el('small', null, R.blurb));
-    o.addEventListener('click', () => { G.chooseRoad(S, k); save(); hideCard(); readLog(); coach('start'); });
+    o.addEventListener('click', () => { G.chooseRoad(S, k); save(); hideCard(); readLog(); guideTick(true); });
     b.append(o);
   }
   scene(null, 'ouldeon-roads');
@@ -2001,6 +2041,119 @@ function coachNext(ev) {
   else if (ev === 'built' && !coachStep) coach('built');
 }
 
+
+// ---------- the guide ----------
+// Ouldeon's guide walks a new lord through the Reach one step at a time: the town first, then, once
+// folk are many enough or raiders appear, the bands and the fights. Each step ticks itself off when
+// the thing is done; "Show me" opens the right menu on the right spot. The steps' words are drafts.
+const has = (k) => S.buildings.some((b) => b.kind === k);
+const seenFoes = () => S.foes.filter((f) => G.seenFoe(S, f));
+const battleTime = () => S.people >= 18 || S.year > 1 || seenFoes().length > 0;
+const GUIDE = [
+  { id: 'field', text: 'Build a field. Tap open grass inside the dashed line, then choose Field.', done: () => has('field'), show: () => showSpot('field') },
+  { id: 'woodcut', text: 'Build a woodcutters\u2019 camp beside the forest. Timber pays for nearly everything.', done: () => has('woodcut'), show: () => showSpot('woodcut') },
+  { id: 'cottage', text: 'Build a cottage. Settlers only come when there are beds for them.', done: () => has('cottage'), show: () => showSpot('cottage') },
+  { id: 'granary', text: 'Build a granary. The harvest rots without one, and winter eats the stores.', done: () => has('granary'), show: () => showSpot('granary') },
+  { id: 'time', text: 'Let the year run. Tap + for a faster speed. Crops grow through summer, and the big harvest comes in Reaping and Ashfall.', done: () => S.day >= 28 || S.year > 1, show: () => glow('faster') },
+  { id: 'quarry', text: 'Build a quarry beside rock. Upgrades need stone.', done: () => has('quarry'), show: () => showSpot('quarry') },
+  { id: 'upgrade', text: 'Upgrade a building: tap it and choose Upgrade. A house holds more folk than a cottage.', done: () => S.buildings.some((b) => b.kind !== 'keep' && b.level > 0), show: () => showUpgrade() },
+  { id: 'market', text: 'Build a market. It brings in more tithe and keeps folk content.', done: () => has('market'), show: () => showSpot('market') },
+  { id: 'tree', text: 'Grow to 20 folk. The building tree shows what each hero\u2019s quarter needs.', done: () => S.people >= 20, show: () => showTree('q') },
+  { id: 'quarter', text: 'Build a quarter: tap open grass, then the Quarters tab. A hero comes to live there.', done: () => G.QUARTER_ORDER.some(has), show: () => showSpot(G.QUARTER_ORDER.find((k) => !G.quarterNeeds(S, k)) || 'forge', true) },
+  { id: 'muster', battle: true, text: 'Be ready for raiders: tap the keep and choose Muster to train a band of spearmen.', done: () => S.bands.length > 0 || S.life.turned > 0, show: () => { const k = G.keepOf(S); openPop(k.x, k.y); } },
+  { id: 'send', battle: true, text: 'When the band is trained, tap it, choose Send, then tap where it should go. Bands guard what they stand beside.', done: () => !!guideState().sent, show: () => { const b = S.bands.find((x) => x.train <= 0) || S.bands[0]; if (b) openUnit('band', b.id); } },
+  { id: 'fight', battle: true, text: 'Augers raid your granaries. When a flock is in sight, tap a band, choose Send, then tap the flock to drive it off.', done: () => S.life.turned > 0, show: () => { const f = seenFoes()[0]; if (f) openUnit('foe', f.id); else status('No raiders in sight yet. The Fox on the rooftops sees them coming from further off.'); } },
+  { id: 'eyrie', battle: true, text: 'Eyries breed the raiders. When your bands are strong, send them together at an eyrie to break it.', done: () => S.life.eyries > 0, show: () => { const e = S.eyries.find((x) => !x.cleared); if (e) openUnit('eyrie', e.id); } },
+];
+function guideState() { if (!S.guide) S.guide = { done: {}, off: false, sent: 0 }; return S.guide; }
+// The step to show now: raiders in sight with no band jump the queue; battle steps wait until it's time.
+function guideNow() {
+  const g = guideState();
+  for (const st of GUIDE) if (!g.done[st.id] && st.done()) g.done[st.id] = 1;
+  if (g.off) return null;
+  if (seenFoes().length && !g.done.muster) return GUIDE.find((st) => st.id === 'muster');
+  return GUIDE.find((st) => !g.done[st.id] && (!st.battle || battleTime())) || null;
+}
+let guideShown = null;
+function guideTick(quiet) {
+  if (!S) return;
+  const g = guideState();
+  const before = Object.keys(g.done).length;
+  const st = guideNow();
+  const after = Object.keys(g.done).length;
+  if (!quiet && after > before && guideShown) Snd.play('built');
+  const c = $('coach');
+  if (!st) {
+    c.hidden = true; guideShown = null;
+    if (!g.off && !g.finished && after === GUIDE.length) { g.finished = 1; toast('That\u2019s the whole guide. The Reach is yours to grow.', 'good'); }
+    return;
+  }
+  if (guideShown === st.id && !c.hidden) return;
+  guideShown = st.id;
+  const n = GUIDE.indexOf(st) + 1;
+  const x = el('button', 'x'); x.setAttribute('aria-label', 'Hide the guide');
+  x.addEventListener('click', () => { g.off = true; c.hidden = true; guideShown = null; save(); status('The guide is hidden. You can turn it on again in the menu.'); });
+  const show = el('button', 'show', 'Show me');
+  show.addEventListener('click', () => { Snd.play('tap'); st.show(); });
+  const txt = el('div', 'gtxt');
+  txt.append(el('small', null, `${st.battle ? 'Bands and battles' : 'Settling the Reach'} \u00b7 step ${n} of ${GUIDE.length}`), el('span', null, st.text));
+  c.replaceChildren(x, txt, show);
+  c.hidden = false;
+}
+function guideOn() { return !guideState().off; }
+function toggleGuide() { const g = guideState(); g.off = !g.off; guideShown = null; save(); guideTick(true); return !g.off; }
+// "Show me": the nearest good spot for a building, with the build menu open on it.
+function showSpot(kind, quarters) {
+  const k = G.keepOf(S); let best = null;
+  for (let y = 0; y < G.MAP_H; y++) for (let x = 0; x < G.MAP_W; x++) {
+    if (G.whyNot(S, kind, x, y)) continue;
+    const d = Math.hypot(x - k.x - 0.5, y - k.y - 0.5);
+    if (!best || d < best.d) best = { x, y, d };
+  }
+  if (!best) { status(G.quarterNeeds(S, kind) || 'There is no room for that inside the Reach yet.'); return; }
+  buildTab = quarters || G.BUILDINGS[kind].quarter ? 'q' : 'b';
+  openPop(best.x, best.y);
+}
+function showUpgrade() {
+  const b = S.buildings.find((o) => o.kind !== 'keep' && o.work <= 0 && G.BUILDINGS[o.kind].levels[o.level + 1]);
+  if (b) openPop(b.x, b.y); else status('Build something first, then tap it to upgrade.');
+}
+function glow(id) { const b = $(id); if (!b) return; b.classList.add('glow'); setTimeout(() => b.classList.remove('glow'), 3200); }
+
+// ---------- the building tree ----------
+// What each building needs, and what its three levels are called: town buildings on one page, the
+// heroes' quarters (and bands) on the other, so neither page scrolls.
+function showTree(tab = 'b') {
+  const tabs = el('div', 'seg ttabs');
+  for (const [k, name] of [['b', 'Town'], ['q', 'Quarters']]) { const t = el('button', tab === k ? 'on' : null, name); t.addEventListener('click', () => showTree(k)); tabs.append(t); }
+  const list = el('div', 'tree');
+  const tick = (ok, text) => el('span', ok ? 'ok' : 'no', `${ok ? '\u2713' : '\u25cb'} ${text}`);
+  const row = (icon, name, levels, needs) => {
+    const r = el('div', 'trow'); const t = el('div', 'tt'); t.append(el('b', null, name), el('small', null, levels));
+    const n = el('div', 'tn'); n.append(...needs); r.append(icon, t, n); list.append(r);
+  };
+  const lv = (k) => G.BUILDINGS[k].levels.map((l) => l.name).join(' \u203a ');
+  if (tab === 'b') {
+    const NEED = { field: 'Open grass', cottage: 'Grass or hill', granary: 'Grass or hill', woodcut: 'Beside forest', quarry: 'Beside rock', counting: 'Grass or hill', market: 'One per Reach' };
+    for (const k of ['field', 'cottage', 'woodcut', 'granary', 'quarry', 'counting', 'market']) { const ic = iconFor(k); ic.className = 'tic'; row(ic, G.BUILDINGS[k].name, lv(k), [tick(has(k), NEED[k])]); }
+    list.append(el('p', 'tiny', 'Most second and third levels need stone, so build a quarry before you upgrade.'));
+  } else {
+    for (const k of G.QUARTER_ORDER) {
+      const n = G.QUARTER_NEEDS[k], def = G.BUILDINGS[k];
+      let needs = [tick(S.people >= n.people, `${n.people} folk`)];
+      for (const h of n.has) needs.push(tick(has(h), G.BUILDINGS[h].name));
+      if (def.near === 'water') needs.push(el('span', 'no', '\u25cb Beside water'));
+      if (has(k)) needs = [tick(true, `${G.HEROES[def.hero].name} lives here`)];
+      const im = heroImg(def.hero); im.className = 'tic hp';
+      row(im, def.name, lv(k), needs);
+    }
+    const mw = G.musterWhyNot(S);
+    list.append(el('p', 'tiny', `Bands: muster at the keep once the Reach has 20 folk, while half the Reach stays at work.${S.bands.length ? '' : mw ? ` Right now: ${mw}` : ' You can muster one now.'}`));
+  }
+  const b = el('div', 'cbtns'); b.append(btn('big', 'Back to the Reach', hideCard));
+  showCard([el('h2', null, 'The building tree'), rule(), tabs, list, b], true, 'wide treecard');
+}
+
 // ---------- saving ----------
 function save() { if (!S) return; try { const { logCount, ...rest } = S; void logCount; localStorage.setItem(G.SAVE_KEY, JSON.stringify(rest)); } catch { /* full or private */ } }
 function loadSave() { try { const t = localStorage.getItem(G.SAVE_KEY); return t ? G.restore(t) : null; } catch { return null; } }
@@ -2015,7 +2168,7 @@ function begin(game) {
   watchLog();
   setSpeed(0); setPaused(false);
   hideCard(); fitToReach(); hud(); save();
-  if (!S.road) showRoads(); else if (S.arrivals && S.arrivals.length) showHero(S.arrivals[0]); else if (S.scenes && S.scenes.length) showScene(S.scenes[0]); else if (S.phase === 'yearEnd') showYearEnd(); else if (S.phase === 'lost') showLost(); else coach('start');
+  if (!S.road) showRoads(); else if (S.arrivals && S.arrivals.length) showHero(S.arrivals[0]); else if (S.scenes && S.scenes.length) showScene(S.scenes[0]); else if (S.phase === 'yearEnd') showYearEnd(); else if (S.phase === 'lost') showLost(); else guideTick(true);
 }
 let lastT = performance.now(), lastDraw = 0, lastPop = 0, shownDay = -1, shownYear = -1;
 function frame(now) {
@@ -2024,7 +2177,7 @@ function frame(now) {
     const before = S.day;
     const n = G.tick(S, dt, G.SPEEDS[speedIx]);
     if (n) {
-      dirty = true; hud(); readLog(); pickMusic();
+      dirty = true; hud(); readLog(); pickMusic(); guideTick();
       if (Math.floor(S.day / 7) !== Math.floor(before / 7)) save();
       if ((popFor || popUnit) && now - lastPop > 400) { lastPop = now; if (!sendArm) renderPop(); }
       if (S.arrivals && S.arrivals.length && S.phase === 'play') { save(); showHero(S.arrivals[0]); }
@@ -2048,7 +2201,7 @@ function frame(now) {
   }
   if (S && (S.day !== shownDay || S.year !== shownYear)) { shownDay = S.day; shownYear = S.year; hud(); dirty = true; }
   // moving bands and flocks are drawn about 20 times a second, which is smooth enough and spares the battery
-  if (S && !paused && !cardOpen && now - lastDraw > 50 && (S.bands.some((b) => b.tx != null) || S.foes.some((f) => G.seenFoe(S, f)))) { dirty = true; if (popUnit) placePop(); }
+  if (S && !paused && !cardOpen && now - lastDraw > 33 && (S.bands.some((b) => b.tx != null) || S.foes.some((f) => G.seenFoe(S, f)) || eyrieInView())) { dirty = true; if (popUnit) placePop(); }
   if (dirty || now - lastDraw > 1000) { draw(); if (now - lastDraw > 900) drawGlass(side ? $('glass') : $('glass2')); lastDraw = now; dirty = false; }
   requestAnimationFrame(frame);
 }
@@ -2060,4 +2213,4 @@ showTitle();
 requestAnimationFrame(frame);
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // For checks: a way in from tests and the browser console.
-window.__lr = { get S() { return S; }, G, Snd, pickMusic, draw, get camGoal() { return camGoal; }, targetBox, hud, openPop, openUnit, begin, setSpeed, setPaused, showYearEnd, showHero, showMenu, showHelp, showRoads, showScene, showCharter, closePop, fitToReach, cam, hideCard };
+window.__lr = { get S() { return S; }, G, Snd, pickMusic, showTree, guideTick, guideNow, draw, get camGoal() { return camGoal; }, targetBox, hud, openPop, openUnit, begin, setSpeed, setPaused, showYearEnd, showHero, showMenu, showHelp, showRoads, showScene, showCharter, closePop, fitToReach, cam, hideCard };
