@@ -15,7 +15,7 @@
 <link rel="preload" href="fonts/im-fell-english-sc-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/nunito-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/nunito-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css?v=0.11.0">
+<link rel="stylesheet" href="style.css?v=0.12.0">
 </head>
 <body>
 <canvas id="map"></canvas>
@@ -33,6 +33,7 @@
   <div id="forecast"></div>
 </header>
 
+<button id="view" class="rb sm viewbtn" aria-label="Switch to the top-down grid" title="Top-down grid"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path class="g" d="M4 4h16v16H4z M4 9.3h16 M4 14.6h16 M9.3 4v16 M14.6 4v16" fill="none" stroke="currentColor" stroke-width="1.8"/><path class="d" d="M3 18 L9 9 L12 13 L15 8 L21 18 Z" fill="currentColor"/></svg></button>
 <nav id="ctl">
   <button id="pause" class="rb" aria-label="Pause"><i class="ico pause"></i></button>
   <span class="spd">
@@ -66,6 +67,6 @@
 <div id="coach" hidden></div>
 <div id="veil" hidden><div id="card"></div></div>
 
-<script type="module" src="src/main.js?v=0.11.0"></script>
+<script type="module" src="src/main.js?v=0.12.0"></script>
 </body>
 </html>

@@ -14,6 +14,8 @@ let paused = false;
 let cardOpen = true;
 let W = 0, H = 0, dpr = 1;
 const cam = { x: 0, y: 0, z: 1 };
+// Two ways to look at the Reach: the low drone view, or straight down on the grid like a map.
+let topDown = (() => { try { return localStorage.getItem('lr-view') === 'top'; } catch { return false; } })();
 let sel = null; // selected tile {x, y}
 let dirty = true;
 let seenLog = 0;
@@ -60,7 +62,8 @@ const botBand = () => (side ? 34 : short() ? 62 : 86);
 const midY = () => (topBand() + (H - botBand())) / 2;
 const focal = () => 360 * cam.z * clamp(Math.min(viewW() / 390, (H - topBand() - botBand()) / 400), 0.7, 1.9);
 // The spot the camera looks at sits a little below the middle of the view; the horizon is above it.
-const horizon = () => { const top = topBand(), avail = H - botBand() - top; return top + avail * 0.64 - HIGH * focal() / BACK; };
+const topK = () => cam.z * clamp(Math.min(viewW() / (TILE * 12), (H - topBand() - botBand()) / (TILE * 11)), 0.65, 1.7);
+const horizon = () => { if (topDown) return topBand() - 40; const top = topBand(), avail = H - botBand() - top; return top + avail * 0.64 - HIGH * focal() / BACK; };
 const camY = () => cam.y + BACK;
 function resize() {
   dpr = Math.min(3, window.devicePixelRatio || 1);
@@ -72,7 +75,7 @@ function resize() {
   cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
   // Safari can keep a canvas layer at low resolution until it is rebuilt (found in Defend the Realm).
   cv.style.display = 'none'; void cv.offsetHeight; cv.style.display = 'block';
-  popPin = null; clampCam(); dirty = true; placePop(); sizeMini();
+  popPin = null; clampCam(); dirty = true; placePop(); sizeMini(); if (typeof viewUi === 'function' && $('view')) viewUi();
 }
 function clampCam() {
   cam.x = clamp(cam.x, 0, G.MAP_W * TILE);
@@ -86,14 +89,16 @@ function fitToReach() {
 }
 // Ground point to screen: [x, y, scale], or null when it is behind or too near the camera.
 function proj(wx, wy) {
+  if (topDown) { const k = topK(); return [viewW() / 2 + (wx - cam.x) * k, midY() + (wy - cam.y) * k, k]; }
   const f = camY() - wy;
   if (f < NEAR) return null;
   const k = focal() / f;
   return [viewW() / 2 + (wx - cam.x) * k, horizon() + HIGH * k, k];
 }
-const toScreen = (wx, wy) => { const p = proj(wx, Math.min(wy, camY() - NEAR)); return [p[0], p[1]]; };
+const toScreen = (wx, wy) => { const p = proj(wx, topDown ? wy : Math.min(wy, camY() - NEAR)); return [p[0], p[1]]; };
 // Screen point to the ground under it (below the horizon only).
 function toWorld(sx, sy) {
+  if (topDown) { const k = topK(); return [cam.x + (sx - viewW() / 2) / k, cam.y + (sy - midY()) / k]; }
   const dy = Math.max(1, sy - horizon());
   const f = HIGH * focal() / dy;
   return [cam.x + (sx - viewW() / 2) * f / focal(), camY() - f];
@@ -252,6 +257,7 @@ function shadow(c, x, y, w, h) { c.fillStyle = 'rgba(0,0,0,.25)'; c.beginPath();
 
 function drawField(c, px, py, level, m) {
   const T = TILE;
+  if (typeof fieldTex === 'function') { const g = fieldTex(m, level); c.drawImage(g.canvas, px + 2, py + 2, T - 4, T - 4); return; }
   let soil = '#6e5232', crop = null;
   if (m <= 1) crop = m === 1 ? '#7aa648' : null;
   else if (m <= 4) crop = mix('#6f9a3a', '#c7a845', (m - 2) / 2);
@@ -618,6 +624,7 @@ function fogWash(c, vw, haze) {
   c.fillStyle = g; c.fillRect(0, y0 - 1, vw, y1 - y0 + 1);
 }
 function fillTex(c, q, x0, x1, g) {
+  if (topDown) { const k = q[0][2], sc = TEXW / g.size; g.pat.setTransform(new DOMMatrix([k * sc, 0, 0, k * sc, viewW() / 2 - cam.x * k, midY() - cam.y * k])); c.fillStyle = g.pat; c.fill(); return; }
   const [fl, , , nl] = q, kf = fl[2], kn = nl[2];
   const ya = camY() - focal() / kf, yb = camY() - focal() / kn; // the world rows of the far and near edges
   const dwy = yb - ya || 1, xm = (x0 + x1) / 2, ym = (ya + yb) / 2;
@@ -630,30 +637,106 @@ function fillTex(c, q, x0, x1, g) {
 function quad(c, pts) { c.beginPath(); c.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < 4; i++) c.lineTo(pts[i][0], pts[i][1]); c.closePath(); }
 // The four corners of a patch of ground on screen, clipped at the near plane.
 function corners(x0, y0, x1, y1) {
+  if (topDown) return [proj(x0, y0), proj(x1, y0), proj(x1, y1), proj(x0, y1)];
   const lim = camY() - NEAR;
   const a = Math.min(y0, lim), b = Math.min(y1, lim);
   if (a >= b) return null;
   return [proj(x0, a), proj(x1, a), proj(x1, b), proj(x0, b)];
 }
+// Fields are painted once a month into a small texture: tilled furrows that run toward the hills, shoots in
+// spring, rows of green turning gold, heavy wheat at harvest, pale stubble after, and snow in the deep winter.
+// Each field lays the texture on its patch of ground in perspective, so the rows narrow into the distance.
+const FTEX = new Map();
+const FTS = 96;
+function frand(seed) { let t = seed >>> 0; return () => { t = (t + 0x6D2B79F5) >>> 0; let r = Math.imul(t ^ (t >>> 15), 1 | t); r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r; return ((r ^ (r >>> 14)) >>> 0) / 4294967296; }; }
+function fieldTex(m, level) {
+  const key = `${m}|${level}`;
+  let g = FTEX.get(key);
+  if (g) return g;
+  const c = document.createElement('canvas'); c.width = c.height = FTS;
+  const x = c.getContext('2d'), r = frand(97 + m * 13 + level * 7);
+  const snow = m === 9 || m === 10, stubble = m === 7 || m === 8, thaw = m === 11, bare = m === 0 || thaw;
+  const soil = stubble ? '#8a6c45' : thaw ? '#5a4330' : '#6b4d2f';
+  x.fillStyle = snow ? '#e8ece9' : soil; x.fillRect(0, 0, FTS, FTS);
+  // soil grain
+  for (let i = 0; i < 420; i++) { x.fillStyle = r() < 0.5 ? 'rgba(0,0,0,.09)' : 'rgba(255,235,200,.07)'; x.fillRect(r() * FTS, r() * FTS, 1 + r() * 2, 1 + r() * 1.5); }
+  const rows = 8, rw = FTS / rows;
+  for (let i = 0; i < rows; i++) {
+    const cx = (i + 0.5) * rw;
+    // the furrow: a dark trough beside a lit ridge
+    x.fillStyle = snow ? 'rgba(120,120,110,.22)' : 'rgba(30,18,8,.32)'; x.fillRect(cx - rw * 0.5, 0, rw * 0.22, FTS);
+    x.fillStyle = snow ? 'rgba(255,255,255,.6)' : 'rgba(255,230,190,.10)'; x.fillRect(cx - rw * 0.12, 0, rw * 0.18, FTS);
+    if (snow) continue;
+    if (m === 1) for (let y = 1; y < FTS; y += 3) { if (r() < 0.75) { x.fillStyle = r() < 0.5 ? '#7fb04a' : '#5f9238'; x.fillRect(cx - 1 + r() * 1.5, y, 1.6, 2); } }
+    else if (m >= 2 && m <= 6) {
+      const t = m <= 4 ? (m - 2) / 2 : 1;
+      const base = m <= 4 ? mix('#79ab45', '#c9b04b', t) : '#cfa845';
+      const w = rw * (m === 2 ? 0.55 : m === 3 ? 0.74 : 0.84);
+      x.fillStyle = shade(base, -0.12); x.fillRect(cx - w / 2, 0, w, FTS);
+      for (let y = 0; y < FTS; y += 2) {
+        const off = (r() - 0.5) * w * 0.8;
+        x.fillStyle = r() < 0.5 ? base : shade(base, 0.12);
+        x.fillRect(cx + off - 1, y, 2, 2.5);
+        if (m >= 5 && r() < 0.5) { x.fillStyle = '#ecd27a'; x.fillRect(cx + off - 1, y, 2.2, 1.4); } // ripe heads
+      }
+    } else if (stubble) for (let y = 0; y < FTS; y += 2) { if (r() < 0.8) { x.fillStyle = r() < 0.5 ? '#d8c088' : '#b99c62'; x.fillRect(cx - 2 + r() * 4, y, 1, 2); } }
+    else if (m === 0) for (let y = 0; y < FTS; y += 5) { if (r() < 0.4) { x.fillStyle = 'rgba(230,210,160,.5)'; x.fillRect(cx - 0.5 + r(), y, 1, 1); } } // seed
+  }
+  if (thaw) for (let i = 0; i < 7; i++) { x.fillStyle = 'rgba(238,240,236,.75)'; x.beginPath(); x.ellipse(r() * FTS, r() * FTS, 4 + r() * 8, 2 + r() * 4, 0, 0, Math.PI * 2); x.fill(); }
+  // the edge: a worn margin, a hedge for a farm, a hedge and a low stone wall for a great farm
+  x.strokeStyle = snow ? 'rgba(160,160,150,.5)' : 'rgba(60,40,22,.55)'; x.lineWidth = 3; x.strokeRect(1.5, 1.5, FTS - 3, FTS - 3);
+  if (level >= 1) {
+    for (let i = 0; i < 90; i++) {
+      const side = i % 4, t = r() * FTS, hx = side === 0 ? t : side === 1 ? FTS - 2 : side === 2 ? t : 2, hy = side === 0 ? 2 : side === 1 ? t : side === 2 ? FTS - 2 : t;
+      x.fillStyle = snow ? (r() < 0.5 ? '#d9ded9' : '#9aa597') : (r() < 0.5 ? '#3f5a2a' : '#567a36'); x.beginPath(); x.arc(hx, hy, 2 + r() * 1.6, 0, Math.PI * 2); x.fill();
+    }
+  }
+  if (level >= 2) { x.strokeStyle = snow ? '#c9ccc8' : '#8c867a'; x.lineWidth = 1.6; x.setLineDash([5, 2]); x.strokeRect(5, 5, FTS - 10, FTS - 10); x.setLineDash([]); }
+  g = { canvas: c, size: FTS, pat: ctx.createPattern(c, 'no-repeat') };
+  FTEX.set(key, g);
+  return g;
+}
+// The grid of the top-down view: a fine line around every tile.
+function gridLines(c, y0, y1, wx0, wx1) {
+  c.strokeStyle = 'rgba(20,14,8,.28)'; c.lineWidth = 1; c.beginPath();
+  for (let ty = Math.max(0, y0); ty <= Math.min(G.MAP_H, y1); ty++) { const a = proj(Math.max(0, wx0), ty * TILE), b = proj(Math.min(G.MAP_W * TILE, wx1), ty * TILE); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); }
+  for (let tx = Math.max(0, Math.floor(wx0 / TILE)); tx <= Math.min(G.MAP_W, Math.ceil(wx1 / TILE)); tx++) { const a = proj(tx * TILE, Math.max(0, y0) * TILE), b = proj(tx * TILE, Math.min(G.MAP_H, y1) * TILE); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); }
+  c.stroke();
+}
 function fieldPersp(c, b, m, alpha) {
   const px = b.x * TILE, py = b.y * TILE;
-  let soil = '#6e5232', crop = null;
-  if (m === 1) crop = '#7aa648';
-  else if (m >= 2 && m <= 4) crop = mix('#6f9a3a', '#c7a845', (m - 2) / 2);
-  else if (m >= 5 && m <= 6) crop = '#d4b24c';
-  else if (m >= 7 && m <= 8) { soil = '#8e7448'; crop = '#b79a58'; }
-  const snowy = m === 9 || m === 10;
+  const q = corners(px + 1, py + 1, px + TILE - 1, py + TILE - 1);
+  if (!q) return;
+  const g = fieldTex(m, b.level);
   c.globalAlpha = alpha;
-  const n = 6;
-  for (let i = 0; i < n; i++) {
-    const q = corners(px + 3, py + 3 + i * (TILE - 6) / n, px + TILE - 3, py + 3 + (i + 1) * (TILE - 6) / n);
-    if (!q) continue;
-    quad(c, q);
-    c.fillStyle = snowy ? (i % 2 ? '#e3e6e3' : '#eef0ee') : i % 2 ? soil : (crop || shade(soil, 0.08));
-    c.fill();
+  quad(c, q);
+  if (topDown) {
+    const k = q[0][2], sc = (TILE - 2) / g.size;
+    g.pat.setTransform(new DOMMatrix([k * sc, 0, 0, k * sc, viewW() / 2 + (px + 1 - cam.x) * k, midY() + (py + 1 - cam.y) * k]));
+    c.fillStyle = g.pat; c.fill(); c.globalAlpha = 1; return;
   }
-  if (b.level >= 1) { const q = corners(px + 2, py + 2, px + TILE - 2, py + TILE - 2); if (q) { quad(c, q); c.strokeStyle = '#5a3d22'; c.lineWidth = Math.max(1, q[3][2] * 2); c.stroke(); } }
+  // the same mapping as the ground textures, with the texture fitted to this one patch
+  const [fl, , , nl] = q, kf = fl[2], kn = nl[2];
+  const ya = camY() - focal() / kf, yb = camY() - focal() / kn;
+  const dwy = yb - ya || 1, x0 = px + 1, x1 = px + TILE - 1, xm = (x0 + x1) / 2, ym = (ya + yb) / 2;
+  const A = (kf + kn) / 2, C = (xm - cam.x) * (kn - kf) / dwy, D = (nl[1] - fl[1]) / dwy;
+  const E = viewW() / 2 + (xm - cam.x) * A - A * xm - C * ym, F = (fl[1] + nl[1]) / 2 - D * ym;
+  const sc = (TILE - 2) / g.size, ox = px + 1, oy = py + 1;
+  g.pat.setTransform(new DOMMatrix([A * sc, 0, C * sc, D * sc, E + A * ox + C * oy, F + D * oy]));
+  c.fillStyle = g.pat; c.fill();
   c.globalAlpha = 1;
+}
+// A fringe of upright stalks along the near edge of a field while the crop stands, so it has some height.
+function fieldFringe(c, b, m) {
+  if (m < 3 || m > 6 || b.work > 0) return;
+  const col = m <= 4 ? mix('#6f9a3a', '#c7a845', (m - 3) / 1.5) : '#d9b453', head = m >= 5 ? '#efd57e' : null;
+  const fy = (b.y + 1) * TILE - 2, h = m === 3 ? 4 : m === 4 ? 6 : 7.5;
+  c.lineWidth = 1.1;
+  for (let i = 0; i < 14; i++) {
+    const fx = b.x * TILE + 3 + i * (TILE - 6) / 13, sway = Math.sin(i * 1.7 + b.x * 3) * 0.7;
+    c.strokeStyle = i % 2 ? col : shade(col, -0.12); c.beginPath(); c.moveTo(fx, fy); c.lineTo(fx + sway, fy - h); c.stroke();
+    if (head) { c.fillStyle = head; c.fillRect(fx + sway - 0.8, fy - h - 2, 1.6, 2.4); }
+  }
 }
 // Small upright things on the ground: grass tufts, stones and the swell of hills.
 // ---------- bands, flocks, wanderers and eyries ----------
@@ -664,6 +747,10 @@ function unitProps(list) {
   for (const e of S.eyries) {
     const px = e.x * TILE, py = e.y * TILE;
     list.push({ x: px + TILE / 2, foot: py + TILE - 4, fn: (c) => drawEyrie(c, px, py, e, now) });
+  }
+  for (const h of S.holds || []) {
+    const px = h.x * TILE, py = h.y * TILE;
+    list.push({ x: px + TILE / 2, foot: py + TILE - 4, fn: (c) => drawHold(c, px, py, h, now) });
   }
   S.bands.forEach((b, i) => {
     const [wx, wy] = lerp(b);
@@ -678,7 +765,11 @@ function unitProps(list) {
 function drawEyrie(c, px, py, e, now) {
   const cx = px + TILE / 2, by = py + TILE - 4;
   if (pieceW(c, e.cleared ? 'lr-eyrie2' : 'lr-eyrie', cx, by + 6, TILE * 1.35)) {
-    if (!e.cleared) for (let i = 0; i < 3; i++) { const a = now * 1.2 + i * 2.1, dx = Math.cos(a) * 20; piece(c, 'lr-auger-fly', cx + dx, by - 58 + Math.sin(a * 1.3) * 5, 11, null, Math.sin(a) > 0); }
+    if (!e.cleared) for (let i = 0; i < 3; i++) {
+      // each bird turns smoothly at the ends of its circle rather than flipping in one frame
+      const a = now * 1.2 + i * 2.1, bx = cx + Math.cos(a) * 20, sc = Math.max(-1, Math.min(1, -Math.sin(a) * 3));
+      c.save(); mirror(c, bx, Math.abs(sc) < 0.08 ? 0.08 * Math.sign(sc || 1) : sc); piece(c, 'lr-auger-fly', bx, by - 58 + Math.sin(a * 1.3) * 5, 11); c.restore();
+    }
     return;
   }
   shadow(c, cx, by, 16, 4);
@@ -690,22 +781,64 @@ function drawEyrie(c, px, py, e, now) {
   if (e.cleared) { c.fillStyle = 'rgba(245,236,214,.9)'; c.font = '700 9px Nunito, sans-serif'; c.textAlign = 'center'; c.fillText('broken', cx, by + 9); return; }
   for (let i = 0; i < 3; i++) { const a = now * 1.6 + i * 2.1; bird(c, cx + Math.cos(a) * 14, by - 50 + Math.sin(a * 1.3) * 4, 5, now * 8 + i); }
 }
+// An old hold: grey walls from before the Reach was lost, with stone golems at the gate.
+// Until its painted piece comes, the keep is drawn grey and broken, with Defend the Realm's golem.
+const HOLDGREY = {};
+function greyed(n, broken) {
+  const key = n + (broken ? 1 : 0);
+  if (HOLDGREY[key]) return HOLDGREY[key];
+  const im = art(n); if (!im) return null;
+  const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+  const x = c.getContext('2d'); x.filter = `grayscale(1) brightness(${broken ? 0.62 : 0.78}) contrast(1.1)`; x.drawImage(im, 0, 0); x.filter = 'none';
+  x.globalCompositeOperation = 'source-atop'; x.fillStyle = broken ? 'rgba(40,36,32,.35)' : 'rgba(70,74,70,.18)'; x.fillRect(0, 0, c.width, c.height);
+  if (broken) { x.globalCompositeOperation = 'destination-out'; x.beginPath(); x.moveTo(c.width * 0.35, 0); x.lineTo(c.width * 0.5, c.height * 0.38); x.lineTo(c.width * 0.62, c.height * 0.2); x.lineTo(c.width * 0.78, c.height * 0.42); x.lineTo(c.width, c.height * 0.25); x.lineTo(c.width, 0); x.closePath(); x.fill(); }
+  HOLDGREY[key] = c; return c;
+}
+function drawHold(c, px, py, h, now) {
+  const cx = px + TILE / 2, by = py + TILE - 4;
+  const im = greyed('lr-keep', h.cleared);
+  shadow(c, cx, by, 22, 5);
+  if (im) { const w = TILE * 1.4, hh = w * im.height / im.width; c.drawImage(im, cx - w / 2, by + 4 - hh, w, hh); }
+  else { c.fillStyle = h.cleared ? '#4f4a44' : '#6e6a62'; c.fillRect(cx - 18, by - 30, 36, 30); }
+  if (!h.cleared) for (let i = 0; i < 2; i++) {
+    const g = art('fg-golem'); const sway = Math.sin(now * 0.6 + i * 2) * 0.8;
+    if (g) { const gh = 24, gw = gh * g.naturalWidth / g.naturalHeight; const gx = cx + (i ? 14 : -14); shadow(c, gx, by + 3, 7, 2); c.drawImage(g, gx - gw / 2 + sway, by + 3 - gh, gw, gh); }
+  }
+  else { c.fillStyle = 'rgba(245,236,214,.9)'; c.font = '700 9px Nunito, sans-serif'; c.textAlign = 'center'; c.fillText('broken', cx, by + 12); }
+}
 function bird(c, x, y, w, t) {
   const f = Math.sin(t) * w * 0.45;
   c.strokeStyle = '#1d1712'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(x - w, y - f); c.quadraticCurveTo(x - w * 0.4, y - w * 0.2, x, y); c.quadraticCurveTo(x + w * 0.4, y - w * 0.2, x + w, y - f); c.stroke();
 }
+// Moving groups face the way they go. The painted pieces face right, so a group heading left is mirrored,
+// and a change of direction turns it over a quarter of a second rather than in one frame.
+const FACE = new Map();
+function faceScale(f, t) { const k = Math.min(1, (t - f.t) / 260); if (k < 1) dirty = true; const e = k * k * (3 - 2 * k); return f.from + (f.dir - f.from) * e; }
+function faceOf(key, dx) {
+  const t = performance.now();
+  let f = FACE.get(key);
+  if (!f) { const d = dx < 0 ? -1 : 1; f = { dir: d, from: d, t: 0 }; FACE.set(key, f); }
+  const want = Math.abs(dx) > 0.02 ? Math.sign(dx) : f.dir;
+  if (want !== f.dir) { f.from = faceScale(f, t); f.dir = want; f.t = t; dirty = true; }
+  const s = faceScale(f, t);
+  return Math.abs(s) < 0.08 ? (s < 0 ? -0.08 : 0.08) : s;
+}
+const moveDx = (u, tx) => { const d = u.x - (u.ox ?? u.x); return Math.abs(d) > 0.01 ? d : tx != null ? tx - u.x : 0; };
+function mirror(c, wx, s) { c.translate(wx, 0); c.scale(s, 1); c.translate(-wx, 0); }
 function drawFlock(c, wx, wy, f, now) {
   c.save(); c.translate(wx, wy); c.scale(1.4, 1.4); c.translate(-wx, -wy);
   shadow(c, wx, wy, 12, 3);
   const n = Math.min(9, f.n);
+  const k = G.keepOf(S), tg = S.buildings.find((o) => o.id === f.target) || k;
+  const fs = faceOf('f' + f.id, moveDx(f, tg.x + 0.5));
   if (art('lr-auger-fly')) {
-    const k = G.keepOf(S), tg = S.buildings.find((o) => o.id === f.target) || k;
-    const left = tg.x + 0.5 < f.x;
-    for (let i = 0; i < Math.min(5, n); i++) { const ox = ((i % 3) - 1) * 10 + (i > 2 ? 5 : 0), oy = -22 - Math.floor(i / 3) * 7 + Math.sin(now * 3 + i * 1.7) * 2.5; piece(c, i % 2 ? 'lr-auger-fly2' : 'lr-auger-fly', wx + ox, wy + oy - 4, 16, null, left); }
+    c.save(); mirror(c, wx, fs);
+    for (let i = 0; i < Math.min(5, n); i++) { const ox = ((i % 3) - 1) * 10 + (i > 2 ? 5 : 0), oy = -22 - Math.floor(i / 3) * 7 + Math.sin(now * 3 + i * 1.7) * 2.5; piece(c, i % 2 ? 'lr-auger-fly2' : 'lr-auger-fly', wx + ox, wy + oy - 4, 16, null, i % 2 === 1); } // the second wing pose is painted facing left
+    c.restore();
   } else if (art('fg-auger')) {
-    const k = G.keepOf(S), tg = S.buildings.find((o) => o.id === f.target) || k;
-    const left = tg.x + 0.5 < f.x;
-    for (let i = 0; i < Math.min(5, n); i++) { const ox = ((i % 3) - 1) * 8 + (i > 2 ? 4 : 0), oy = -6 - Math.floor(i / 3) * 4 - Math.abs(Math.sin(now * 5 + i)) * 4; piece(c, 'fg-auger', wx + ox, wy + oy, 20, null, left); }
+    c.save(); mirror(c, wx, fs);
+    for (let i = 0; i < Math.min(5, n); i++) { const ox = ((i % 3) - 1) * 8 + (i > 2 ? 4 : 0), oy = -6 - Math.floor(i / 3) * 4 - Math.abs(Math.sin(now * 5 + i)) * 4; piece(c, 'fg-auger', wx + ox, wy + oy, 20, null, false); }
+    c.restore();
   } else for (let i = 0; i < n; i++) { const ox = ((i % 3) - 1) * 9 + Math.sin(now * 2 + i) * 2, oy = -26 - Math.floor(i / 3) * 6 + Math.cos(now * 1.7 + i) * 2; bird(c, wx + ox, wy + oy, 6, now * 9 + i * 1.3); }
   tag(c, wx, wy - 50, `${f.n}`, '#7a1e14');
   c.restore();
@@ -713,8 +846,11 @@ function drawFlock(c, wx, wy, f, now) {
 function drawWanderers(c, wx, wy, f, now) {
   c.save(); c.translate(wx, wy); c.scale(1.4, 1.4); c.translate(-wx, -wy);
   const n = Math.min(5, f.n);
-  if (art('fg-processed')) for (let i = 0; i < Math.min(4, n); i++) { const x = wx + (i - (Math.min(4, n) - 1) / 2) * 7, y = wy - (i % 2) * 3; shadow(c, x, y, 4, 1.4); piece(c, 'fg-processed', x, y + 1, 20 + Math.sin(now * 2 + i) * 0.4, null, true); }
-  else for (let i = 0; i < n; i++) {
+  if (art('fg-processed')) {
+    const k = G.keepOf(S); c.save(); mirror(c, wx, faceOf('f' + f.id, moveDx(f, k.x + 0.5)));
+    for (let i = 0; i < Math.min(4, n); i++) { const x = wx + (i - (Math.min(4, n) - 1) / 2) * 7, y = wy - (i % 2) * 3; shadow(c, x, y, 4, 1.4); piece(c, 'fg-processed', x, y + 1, 20 + Math.sin(now * 2 + i) * 0.4, null, false); }
+    c.restore();
+  } else for (let i = 0; i < n; i++) {
     const x = wx + (i - (n - 1) / 2) * 6, y = wy - (i % 2) * 3;
     shadow(c, x, y, 3, 1.2);
     c.fillStyle = '#8f8c86'; c.fillRect(x - 2, y - 12 + Math.sin(now * 2 + i) * 0.5, 4, 9);
@@ -737,7 +873,9 @@ function drawBand(c, wx, wy, b, col) {
   shadow(c, wx, wy, 11, 3);
   const n = Math.min(4, Math.ceil(b.men / 2));
   if (art('fg-militia')) {
-    for (let i = 0; i < Math.min(3, n); i++) { const x = wx + (i - 1) * 7 + 2, y = wy - (i % 2) * 2; piece(c, 'fg-militia', x, y + 1, 22, null, (b.tx != null && b.tx < b.x)); }
+    c.save(); mirror(c, wx, faceOf('b' + b.id, moveDx(b, b.tx)));
+    for (let i = 0; i < Math.min(3, n); i++) { const x = wx + (i - 1) * 7 + 2, y = wy - (i % 2) * 2; piece(c, 'fg-militia', x, y + 1, 22, null, false); }
+    c.restore();
   } else for (let i = 0; i < n; i++) {
     const x = wx + (i - (n - 1) / 2) * 6, y = wy - (i % 2) * 2;
     c.fillStyle = col; c.fillRect(x - 2.2, y - 11, 4.4, 8);
@@ -825,22 +963,26 @@ function draw() {
   ctx.beginPath(); ctx.rect(0, 0, vw, H); ctx.clip();
   const farY = hz + HIGH * focal() / FAR;
   const painted = !!art('lr-sky-' + G.SEASONS[m]);
-  sky(ctx, painted ? farY : hz, m);
-  // distant land below the horizon, fading into haze
   const haze = SKY[m][1];
-  const far = ctx.createLinearGradient(0, hz, 0, H);
-  far.addColorStop(0, mix(haze, GRASS[m], 0.35)); far.addColorStop(0.25, shade(GRASS[m], -0.15)); far.addColorStop(1, shade(GRASS[m], -0.3));
-  ctx.fillStyle = far; ctx.fillRect(0, painted ? farY : hz, vw, H - (painted ? farY : hz));
+  if (!topDown) {
+    sky(ctx, painted ? farY : hz, m);
+    // distant land below the horizon, fading into haze
+    const far = ctx.createLinearGradient(0, hz, 0, H);
+    far.addColorStop(0, mix(haze, GRASS[m], 0.35)); far.addColorStop(0.25, shade(GRASS[m], -0.15)); far.addColorStop(1, shade(GRASS[m], -0.3));
+    ctx.fillStyle = far; ctx.fillRect(0, painted ? farY : hz, vw, H - (painted ? farY : hz));
+  } else { ctx.fillStyle = shade(GRASS[m], -0.55); ctx.fillRect(0, 0, vw, H); }
   // which ground to draw: rows from far to near, columns as wide as the view at that distance
   const cy = camY();
-  const yFar = Math.floor((cy - FAR) / TILE), yNear = Math.floor((cy - NEAR) / TILE);
+  const tk = topK();
+  const yFar = topDown ? Math.floor((cam.y - midY() / tk) / TILE) - 1 : Math.floor((cy - FAR) / TILE);
+  const yNear = topDown ? Math.ceil((cam.y + (H - midY()) / tk) / TILE) + 1 : Math.floor((cy - NEAR) / TILE);
   const props = [];
   const k = G.keepOf(S);
   for (let ty = yFar; ty <= yNear; ty++) {
     const f = Math.max(NEAR, cy - (ty + 1) * TILE);
-    const half = (vw / 2) * f / focal() + TILE * 2;
+    const half = topDown ? vw / 2 / tk + TILE : (vw / 2) * f / focal() + TILE * 2;
     const tx0 = Math.floor((cam.x - half) / TILE), tx1 = Math.ceil((cam.x + half) / TILE);
-    const fog = clamp((cy - ty * TILE - 500) / (FAR - 500), 0, 1);
+    const fog = topDown ? 0 : clamp((cy - ty * TILE - 500) / (FAR - 500), 0, 1);
     for (let tx = tx0; tx <= tx1; tx++) {
       const kind = G.tileAt(S, tx, ty) || 'wild';
       const q = corners(tx * TILE, ty * TILE, (tx + 1) * TILE + 0.6, (ty + 1) * TILE + 0.6);
@@ -849,7 +991,7 @@ function draw() {
       const gt = groundTex(kind, tx, ty, m, inside);
       if (gt) {
         quad(ctx, q);
-        if (q[0][2] > 0.14) fillTex(ctx, q, tx * TILE, (tx + 1) * TILE, gt); else { ctx.fillStyle = gt.solid; ctx.fill(); }
+        if (topDown || q[0][2] > 0.14) fillTex(ctx, q, tx * TILE, (tx + 1) * TILE, gt); else { ctx.fillStyle = gt.solid; ctx.fill(); }
         if (kind !== 'wild' && fog < 0.9) propsFor(kind, tx, ty, props);
         else if (kind === 'wild' && hash(tx, ty, 4) < 0.35 && fog < 0.8) props.push(...trees(tx, ty).slice(0, 2));
         continue;
@@ -869,7 +1011,8 @@ function draw() {
   }
   // fields lie on the ground
   for (const b of S.buildings) if (b.kind === 'field') fieldPersp(ctx, b, m, b.work > 0 ? 0.35 + 0.5 * (1 - b.work / b.workTotal) : 1);
-  fogWash(ctx, vw, haze);
+  if (!topDown) fogWash(ctx, vw, haze);
+  else gridLines(ctx, yFar, yNear, cam.x - vw / 2 / tk - TILE, cam.x + vw / 2 / tk + TILE);
   // the border of the Reach, as a dashed ring on the ground
   ctx.strokeStyle = 'rgba(245,236,214,.85)'; ctx.lineWidth = 2; ctx.setLineDash([9, 7]);
   ctx.beginPath();
@@ -892,6 +1035,7 @@ function draw() {
   for (const b of S.buildings) {
     if (b.kind === 'field') {
       if (b.level > 0 && b.work <= 0 && BART.field[b.level]) props.push({ x: (b.x + 0.28) * TILE, foot: (b.y + 0.5) * TILE, fn: (c, mm) => pieceW(c, BART.field[b.level], (b.x + 0.28) * TILE, (b.y + 0.5) * TILE, TILE * 0.62, mm) });
+      if (m >= 3 && m <= 6 && b.work <= 0) props.push({ x: (b.x + 0.5) * TILE, foot: (b.y + 1) * TILE - 2, fn: (c) => fieldFringe(c, b, m) });
       if ((m === 6 || m === 7) && b.work <= 0) props.push({ x: (b.x + 0.7) * TILE, foot: (b.y + 0.8) * TILE, fn: () => pieceW(ctx, 'lr-stooks', (b.x + 0.7) * TILE, (b.y + 0.8) * TILE, TILE * 0.45) });
       props.push({ x: (b.x + 0.5) * TILE, foot: (b.y + 1) * TILE, fn: (c) => (b.work > 0 ? bar(c, b) : pips(c, b)) }); continue;
     }
@@ -902,14 +1046,14 @@ function draw() {
   unitProps(props);
   props.sort((p, q) => p.foot - q.foot);
   for (const it of props) {
-    if (it.tuft && (camY() - it.foot > 800 || camY() - it.foot < 150)) continue;
+    if (it.tuft && (topDown || camY() - it.foot > 800 || camY() - it.foot < 150)) continue;
     if (upright(ctx, it.x, it.foot)) it.fn(ctx, m);
   }
   // bands stay visible behind buildings: their ring and standard are drawn again, faintly, over everything
   S.bands.forEach((b, i) => { const [wx, wy] = lerp(b); if (upright(ctx, wx, wy)) bandGhost(ctx, wx, wy, b, BAND_COL[i % 3]); });
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   // haze along the horizon
-  const hy = painted ? farY : hz;
+  const hy = topDown ? -100 : painted ? farY : hz;
   const hg = ctx.createLinearGradient(0, hy - 6, 0, hy + 60);
   hg.addColorStop(0, haze + '00'); hg.addColorStop(0.15, haze + (painted ? '66' : 'aa')); hg.addColorStop(1, haze + '00');
   ctx.fillStyle = hg; ctx.fillRect(0, hy - 6, vw, 66);
@@ -929,7 +1073,9 @@ function rgbHex(rgb) { const m = rgb.match(/\d+/g).map(Number); return '#' + m.s
 
 // Hero portraits and figures, from the Wellon art kit (the same art as Defend the Realm).
 const HIMG = {};
-for (const h of G.HERO_ORDER) for (const k of ['pt', 'fg']) { const im = new Image(); im.src = `art/${k}-${h}.webp`; im.onload = () => { dirty = true; }; HIMG[k + h] = im; }
+// Keeper Gerren has no painted portrait or figure yet; the card shows a plain Keepers' seal in its place.
+const NO_ART = new Set(['gerren']);
+for (const h of G.HERO_ORDER) if (!NO_ART.has(h)) for (const k of ['pt', 'fg']) { const im = new Image(); im.src = `art/${k}-${h}.webp`; im.onload = () => { dirty = true; }; HIMG[k + h] = im; }
 // Painted pieces from the Wellon art kit, where the kit already has them. Each has a snowy copy made once, for winter.
 const ART = {};
 for (const n of ['hs-pine', 'hs-pine2', 'fx-pebbles', 'fx-tuft', 'fg-militia', 'fg-processed', 'fg-auger', 'hs-cottage1', 'hs-cottage2',
@@ -938,7 +1084,7 @@ for (const n of ['hs-pine', 'hs-pine2', 'fx-pebbles', 'fx-tuft', 'fg-militia', '
   'lr-counting', 'lr-counting2', 'lr-counting3', 'lr-market', 'lr-market2', 'lr-market3', 'lr-keep', 'lr-farm', 'lr-farm2', 'lr-forge', 'lr-forge2', 'lr-forge3',
   'lr-dock', 'lr-dock2', 'lr-dock3', 'lr-roofs', 'lr-roofs2', 'lr-roofs3', 'lr-hall', 'lr-hall2', 'lr-hall3', 'lr-site', 'lr-eyrie', 'lr-eyrie2',
   'lr-auger-fly', 'lr-auger-fly2', 'lr-scaffold', 'lr-deadpine', 'lr-deadtree', 'lr-snowpine', 'lr-rocks', 'lr-banner-blue', 'lr-banner-red', 'lr-banner-green',
-  'lr-feast', 'lr-stooks']) { const im = new Image(); im.src = `art/${n}.webp`; im.onload = artLoaded; ART[n] = im; }
+  'lr-feast', 'lr-stooks', 'fg-golem']) { const im = new Image(); im.src = `art/${n}.webp`; im.onload = artLoaded; ART[n] = im; }
 // once every painted piece is in, the side panel's icons are drawn again with them
 let artLeft = 0, rosterTimer = 0;
 function artLoaded() { dirty = true; if (--artLeft <= 0 && typeof buildRoster === 'function') { clearTimeout(rosterTimer); rosterTimer = setTimeout(() => { ICONS.clear(); buildRoster(); if (S) panel(); }, 50); } }
@@ -976,15 +1122,23 @@ const BART = {
   granary: ['lr-granary', 'lr-granary2', 'lr-granary3'], woodcut: ['lr-woodcut', 'lr-woodcut2', 'lr-woodcut3'], quarry: ['lr-quarry', 'lr-quarry2', 'lr-quarry3'],
   counting: ['lr-counting', 'lr-counting2', 'lr-counting3'], market: ['lr-market', 'lr-market2', 'lr-market3'], forge: ['lr-forge', 'lr-forge2', 'lr-forge3'],
   dock: ['lr-dock', 'lr-dock2', 'lr-dock3'], roofs: ['lr-roofs', 'lr-roofs2', 'lr-roofs3'], hall: ['lr-hall', 'lr-hall2', 'lr-hall3'],
+  // stand-ins, each with its quarter's banner, until the painted lodge and Keepers' house come
+  lodge: ['lr-woodcut2', 'lr-woodcut3', 'lr-woodcut3'], keepers: ['lr-counting', 'lr-counting2', 'lr-counting3'],
 };
+const STAND_IN = { lodge: 'lr-banner-green', keepers: 'lr-banner-blue' };
 function paintedBuilding(c, kind, level, px, py, m) {
   const n = BART[kind] && BART[kind][level];
   if (!n || kind === 'field') return false;
   const sz = G.sizeOf(kind);
   const w = kind === 'keep' ? TILE * 2.15 : TILE * [1.2, 1.3, 1.4][level];
-  return pieceW(c, n, px + TILE * sz / 2, py + TILE * sz + 3, w, m);
+  const ok = pieceW(c, n, px + TILE * sz / 2, py + TILE * sz + 3, w, m);
+  if (ok && STAND_IN[kind]) piece(c, STAND_IN[kind], px + TILE * 0.82, py + TILE * 0.98, TILE * 0.62, m);
+  return ok;
 }
-const heroImg = (h) => { const im = document.createElement('img'); im.src = `art/pt-${h}.webp`; im.alt = G.HEROES[h].name; im.className = 'hpt'; return im; };
+const heroImg = (h) => {
+  if (NO_ART.has(h)) { const d = el('span', 'hpt none', G.HEROES[h].name.split(' ').pop()[0]); d.setAttribute('aria-label', G.HEROES[h].name); return d; }
+  const im = document.createElement('img'); im.src = `art/pt-${h}.webp`; im.alt = G.HEROES[h].name; im.className = 'hpt'; return im;
+};
 
 // A building drawn small, for the build menu.
 // Each icon is drawn once into one shared canvas and kept as a picture, because the menus are drawn
@@ -1122,9 +1276,10 @@ function showPop(cls, nodes) {
 function targetBox() {
   const u = popUnit && unitOf(popUnit);
   if (u) {
-    const [wx, wy] = popUnit.type === 'eyrie' ? [(u.x + 0.5) * TILE, (u.y + 1) * TILE - 4] : lerp(u);
+    const fixed = popUnit.type === 'eyrie' || popUnit.type === 'hold';
+    const [wx, wy] = fixed ? [(u.x + 0.5) * TILE, (u.y + 1) * TILE - 4] : lerp(u);
     const p = proj(wx, wy); if (!p) return null;
-    const h = (popUnit.type === 'eyrie' ? 56 : 44) * p[2];
+    const h = (fixed ? 56 : 44) * p[2];
     return { l: p[0] - 24 * p[2], r: p[0] + 24 * p[2], t: p[1] - h, b: p[1] + 4 * p[2], wx, wy };
   }
   if (!popFor) return null;
@@ -1211,13 +1366,13 @@ function openPop(x, y) {
   popFor = { x, y }; sel = { x, y }; popUnit = null; popPin = null; dirty = true;
   renderPop();
 }
-const unitOf = (u) => (u.type === 'band' ? S.bands.find((b) => b.id === u.id) : u.type === 'foe' ? S.foes.find((f) => f.id === u.id) : S.eyries.find((e) => e.id === u.id));
+const unitOf = (u) => (u.type === 'band' ? S.bands.find((b) => b.id === u.id) : u.type === 'foe' ? S.foes.find((f) => f.id === u.id) : u.type === 'hold' ? (S.holds || []).find((h) => h.id === u.id) : S.eyries.find((e) => e.id === u.id));
 function openUnit(type, id) { popUnit = { type, id }; popFor = null; sel = null; popPin = null; dirty = true; renderPop(); }
 function renderPop() {
   if (popUnit && S) {
     const u = unitOf(popUnit);
     if (!u) { closePop(); return; }
-    return popUnit.type === 'band' ? bandPop(u) : popUnit.type === 'foe' ? foePop(u) : eyriePop(u);
+    return popUnit.type === 'band' ? bandPop(u) : popUnit.type === 'foe' ? foePop(u) : popUnit.type === 'hold' ? holdPop(u) : eyriePop(u);
   }
   if (!popFor || !S) return;
   const { x, y } = popFor;
@@ -1235,7 +1390,9 @@ function whatItDoes(kind, L) {
     : kind === 'woodcut' ? `${L.timber} timber a week` : kind === 'quarry' ? `${L.stone} stone a week` : kind === 'counting' ? `Holds ${fmt(L.chest)} crowns more`
     : kind === 'market' ? `Tithe up by ${Math.round(L.trade * 100)} in 100`
     : kind === 'forge' ? `Tools: ${Math.round(L.tools * 100)} in 100 more from fields, woodcutters and quarries` : kind === 'dock' ? `${L.sea} crowns a week from trade`
-    : kind === 'roofs' ? `The Reach reaches ${L.watch} further` : kind === 'hall' ? `Folk gladder by ${L.song}; settlers come faster` : '';
+    : kind === 'roofs' ? `The Reach reaches ${L.watch} further` : kind === 'hall' ? `Folk gladder by ${L.song}; settlers come faster`
+    : kind === 'lodge' ? `Timber up by ${Math.round(L.woods * 100)} in 100, ${L.hunt} grain of game a week, bands stronger in forest`
+    : kind === 'keepers' ? `Bands heal faster, grey wanderers brought back, the Wither held off` : '';
 }
 function shortWhat(kind, L) {
   return kind === 'field' ? `Harvest: ${L.grain} a week` : kind === 'cottage' ? `${L.beds} beds` : kind === 'granary' ? `Holds ${L.store}`
@@ -1245,8 +1402,8 @@ function shortWhat(kind, L) {
 let buildTab = 'b';
 function buildPop(x, y) {
   const tabs = el('div', 'seg tabs');
-  const settled = G.QUARTER_ORDER.filter((k) => S.buildings.some((b) => b.kind === k)).length;
-  for (const [k, name] of [['b', 'Buildings'], ['q', `Quarters ${settled}/4`]]) {
+  const settled = G.quartersSettled(S);
+  for (const [k, name] of [['b', 'Buildings'], ['q', `Quarters ${settled}/${G.QUARTER_MAX}`]]) {
     const t = el('button', buildTab === k ? 'on' : null, name);
     t.addEventListener('click', () => { buildTab = k; renderPop(); });
     tabs.append(t);
@@ -1400,6 +1557,7 @@ function keepPop() {
 const bandOrders = (b) => {
   if (b.train > 0) return `Training, ${b.train} days`;
   if (b.goal && b.goal.kind === 'eyrie') return 'To the eyrie';
+  if (b.goal && b.goal.kind === 'hold') return 'To the old hold';
   if (b.goal && b.goal.kind === 'foe') { const f = S.foes.find((o) => o.id === b.goal.id); return f && f.kind === 'augers' ? 'Meeting the flock' : 'After the wanderers'; }
   if (b.tx != null) { const k = G.keepOf(S); return Math.hypot(b.tx - k.x - 1, b.ty - k.y - 2.2) < 0.5 ? 'Going home' : 'Marching'; }
   return 'Standing guard';
@@ -1466,6 +1624,23 @@ function eyriePop(e) {
   body.append(acts);
   showPop('bld', [header('Auger eyrie', e.cleared ? 'Broken' : 'Raiders\u2019 nest'), body]);
 }
+function holdPop(h) {
+  const stats = el('div', 'stats');
+  const ready = S.bands.filter((b) => b.train <= 0);
+  const forged = G.bonus(S, 'tools') > 0;
+  const best = ready.reduce((n, b) => n + G.bandPower(S, b), 0) * (forged ? 1 : G.HOLD.unforged);
+  stats.append(stat('Strength', h.cleared ? 'Broken' : String(G.holdPower(S))), stat('Your bands', ready.length ? String(Math.round(best)) : 'None'));
+  const body = el('div', 'body');
+  body.append(stats, el('p', 'blurb', h.cleared ? 'The golems are rubble. Its stone went into the Reach.' : `Stone golems guard this hold and never leave it. Break them for ${G.HOLD.stone} stone and ${G.HOLD.crowns} crowns. ${forged ? 'Erwin\u2019s steel bites stone.' : 'Without a forge-yard, bands fight them at half.'}`));
+  const acts = el('div', 'acts');
+  const fb = freeBand(h.x, h.y);
+  const send = el('button', 'gb', h.cleared ? 'Broken' : fb ? `Send ${fb.name}` : 'No band ready');
+  send.disabled = h.cleared || !fb;
+  send.addEventListener('click', () => { if (G.sendBand(S, fb, h.x + 0.5, h.y + 1.1, { kind: 'hold', id: h.id })) { Snd.play('march'); guideState().sent = 1; toast(`${fb.name} marches on the old hold.`, 'info'); save(); closePop(); } });
+  acts.append(send);
+  body.append(acts);
+  showPop('bld', [header('Old hold', h.cleared ? 'Broken' : 'Stone golems'), body]);
+}
 function landPop(x, y, t) {
   const body = el('div', 'body');
   const inside = G.inReach(S, x, y);
@@ -1498,8 +1673,9 @@ cv.addEventListener('pointermove', (e) => {
     if (Math.abs(dx) + Math.abs(dy) > 8) drag.moved = true;
     if (drag.moved) {
       // the ground under the finger follows it, measured at the spot the camera looks at
-      const k = focal() / BACK;
-      cam.x = drag.cx - dx / k; cam.y = drag.cy - dy / (k * HIGH / BACK) * 0.55; clampCam(); dirty = true; placePop();
+      if (topDown) { const k = topK(); cam.x = drag.cx - dx / k; cam.y = drag.cy - dy / k; }
+      else { const k = focal() / BACK; cam.x = drag.cx - dx / k; cam.y = drag.cy - dy / (k * HIGH / BACK) * 0.55; }
+      clampCam(); dirty = true; placePop();
     }
   }
 });
@@ -1525,6 +1701,7 @@ function pickUnit(sx, sy) {
   for (const b of S.bands) { const [wx, wy] = lerp(b); test('band', b.id, wx, wy, 22); }
   for (const f of S.foes) if (G.seenFoe(S, f)) { const [wx, wy] = lerp(f); test('foe', f.id, wx, wy, 26); }
   for (const e of S.eyries) test('eyrie', e.id, (e.x + 0.5) * TILE, (e.y + 1) * TILE - 4, 30);
+  for (const h of S.holds || []) test('hold', h.id, (h.x + 0.5) * TILE, (h.y + 1) * TILE - 4, 30);
   return best;
 }
 function pick(sx, sy) {
@@ -1553,6 +1730,7 @@ function tap(sx, sy) {
       let ok = false;
       if (u && u.type === 'foe') { const f = S.foes.find((o) => o.id === u.id); ok = G.sendBand(S, b, f.x, f.y, { kind: 'foe', id: f.id }); }
       else if (u && u.type === 'eyrie') { const e = S.eyries.find((o) => o.id === u.id); ok = !e.cleared && G.sendBand(S, b, e.x + 0.5, e.y + 1.1, { kind: 'eyrie', id: e.id }); }
+      else if (u && u.type === 'hold') { const h = S.holds.find((o) => o.id === u.id); ok = !h.cleared && G.sendBand(S, b, h.x + 0.5, h.y + 1.1, { kind: 'hold', id: h.id }); }
       else if (sy > horizon() + 2) { const [wx, wy] = toWorld(sx, sy); const x = wx / TILE, y = wy / TILE; if (G.tileAt(S, Math.floor(x), Math.floor(y))) ok = G.sendBand(S, b, x, y); }
       if (ok) guideState().sent = 1;
       if (ok) { toast(`${b.name} marches out.`, 'info'); save(); }
@@ -1618,6 +1796,7 @@ function drawMini() {
     if (!G.inReach(S, x, y)) { mctx.fillStyle = 'rgba(14,9,5,.45)'; mctx.fillRect(Math.floor(x * sx), Math.floor(y * sy), Math.ceil(sx), Math.ceil(sy)); }
   }
   for (let y = 0; y < G.MAP_H; y++) { const d = S.wither[y] || 0; if (d > 0) { mctx.fillStyle = 'rgba(120,116,108,.75)'; mctx.fillRect(Math.floor((G.MAP_W - d) * sx), Math.floor(y * sy), Math.ceil(d * sx), Math.ceil(sy)); } }
+  for (const h of S.holds || []) { mctx.fillStyle = h.cleared ? '#6b6258' : '#8c8a84'; mctx.fillRect((h.x + 0.1) * sx, (h.y + 0.1) * sy, sx * 0.8, sy * 0.8); }
   for (const e of S.eyries) { mctx.fillStyle = e.cleared ? '#6b6258' : '#1d1712'; mctx.beginPath(); mctx.arc((e.x + 0.5) * sx, (e.y + 0.5) * sy, sx * 0.6, 0, Math.PI * 2); mctx.fill(); }
   for (const f of S.foes) if (G.seenFoe(S, f)) { mctx.fillStyle = f.kind === 'augers' ? '#d23a2a' : '#bdbab4'; mctx.beginPath(); mctx.arc(f.x * sx, f.y * sy, sx * 0.45, 0, Math.PI * 2); mctx.fill(); }
   S.bands.forEach((b, i) => { mctx.fillStyle = BAND_COL[i % 3]; mctx.strokeStyle = '#f5ecd6'; mctx.lineWidth = dpr; mctx.beginPath(); mctx.arc(b.x * sx, b.y * sy, sx * 0.5, 0, Math.PI * 2); mctx.fill(); mctx.stroke(); });
@@ -1627,7 +1806,7 @@ function drawMini() {
     mctx.fillRect(b.x * sx + 1, b.y * sy + 1, n * sx - 2, n * sy - 2);
   }
   // the part of the land in view
-  const yb = H - botBand(), ytop = Math.min(yb - 4, horizon() + HIGH * focal() / 900);
+  const yb = H - botBand(), ytop = topDown ? topBand() : Math.min(yb - 4, horizon() + HIGH * focal() / 900);
   const pts = [toWorld(0, yb), toWorld(viewW(), yb), toWorld(viewW(), ytop), toWorld(0, ytop)];
   mctx.strokeStyle = '#f0c35c'; mctx.lineWidth = 2 * dpr;
   mctx.beginPath(); pts.forEach(([x, y], i) => (i ? mctx.lineTo(x / TILE * sx, y / TILE * sy) : mctx.moveTo(x / TILE * sx, y / TILE * sy))); mctx.closePath(); mctx.stroke();
@@ -1668,7 +1847,10 @@ function drawGlass(cn) {
 }
 
 const ROSTER = [['field', 'Fields'], ['cottage', 'Cottages'], ['granary', 'Granaries'], ['woodcut', 'Woodcutters'], ['quarry', 'Quarries'], ['counting', 'Counting'], ['market', 'Market'],
-  ['forge', 'Erwin'], ['dock', 'Pike'], ['roofs', 'The Fox'], ['hall', 'Simonus']];
+  ['forge', 'Erwin'], ['dock', 'Pike'], ['roofs', 'The Fox'], ['hall', 'Simonus'], ['lodge', 'Gideon'], ['keepers', 'Gerren']];
+// Quarters show in the side panel once they are settled, since only four of the six can be.
+const rosterKinds = () => ROSTER.filter(([k]) => !G.BUILDINGS[k].quarter || (S && S.buildings.some((b) => b.kind === k)));
+let rosterKey = '';
 const rosterAt = {};
 function panel() {
   if (!S) return;
@@ -1682,7 +1864,9 @@ function panel() {
   for (const [k, v, x] of rows) { $('pv-' + k).textContent = v; $('px-' + k).textContent = x; }
   $('p-fore').textContent = $('forecast').textContent;
   $('p-fore').className = $('forecast').className;
-  for (const [kind] of ROSTER) {
+  const rk = rosterKinds().map(([k]) => k).join();
+  if (rk !== rosterKey) buildRoster();
+  for (const [kind] of rosterKinds()) {
     const n = S.buildings.filter((b) => b.kind === kind).length;
     $('pr-' + kind).textContent = n;
     $('rb-' + kind).disabled = !n;
@@ -1691,10 +1875,11 @@ function panel() {
 function buildRoster() {
   const box = $('p-roster');
   box.replaceChildren();
-  for (const [kind, name] of ROSTER) {
+  rosterKey = rosterKinds().map(([k]) => k).join();
+  for (const [kind, name] of rosterKinds()) {
     const b = el('button', 'rost');
     b.id = 'rb-' + kind;
-    const ic = G.BUILDINGS[kind].quarter ? heroImg(G.BUILDINGS[kind].hero) : iconFor(kind); ic.className = G.BUILDINGS[kind].quarter ? 'ri hp' : 'ri';
+    const ic = G.BUILDINGS[kind].quarter ? heroImg(G.BUILDINGS[kind].hero) : iconFor(kind); ic.className = G.BUILDINGS[kind].quarter ? (ic.classList.contains('none') ? 'ri hp hpt none' : 'ri hp') : 'ri';
     const cnt = el('b'); cnt.id = 'pr-' + kind;
     b.append(ic, el('span', null, name), cnt);
     b.addEventListener('click', () => {
@@ -1730,6 +1915,13 @@ function setPaused(p) {
   dirty = true;
 }
 $('pause').addEventListener('click', () => setPaused(!paused));
+function viewUi() { const v = $('view'); v.classList.toggle('on', topDown); v.setAttribute('aria-label', topDown ? 'Switch to the drone view' : 'Switch to the top-down grid'); v.title = topDown ? 'Drone view' : 'Top-down grid'; v.style.top = `${topBand() + 8}px`; }
+function setView(top) {
+  topDown = top; try { localStorage.setItem('lr-view', top ? 'top' : 'drone'); } catch { /* private */ }
+  for (const g of GTEX.values()) g.month = -1; // patterns are rebuilt for the new view
+  clampCam(); popPin = null; dirty = true; viewUi(); placePop(); Snd.play('tap');
+}
+$('view').addEventListener('click', () => setView(!topDown));
 function musicUi() { $('music').classList.toggle('off', !Snd.musicOn()); }
 $('music').addEventListener('click', () => { Snd.toggleMusic(); musicUi(); });
 $('menu').addEventListener('click', () => showMenu());
@@ -1745,7 +1937,7 @@ window.addEventListener('keydown', (e) => {
     clampCam(); dirty = true; placePop();
   }
 });
-musicUi();
+musicUi(); viewUi();
 
 // ---------- cards: title, menu, year's end ----------
 const veil = $('veil'), card = $('card');
@@ -1767,7 +1959,7 @@ function scene(track, line) { sceneLock = true; sceneMusic = track; Snd.setDuck(
 let raidSeason = -1;
 function pickMusic() {
   if (!S) { Snd.music('calm'); return; }
-  const assault = S.bands.some((b) => b.goal && b.goal.kind === 'eyrie');
+  const assault = S.bands.some((b) => b.goal && (b.goal.kind === 'eyrie' || b.goal.kind === 'hold'));
   const raid = S.foes.some((f) => G.seenFoe(S, f));
   const want = assault ? 'assault' : raid ? 'raid' : sceneMusic || 'calm';
   if (want === Snd.musicNow()) return;
@@ -1837,9 +2029,10 @@ function showHelp() {
   item('Build', 'Tap open grass inside the dashed line. Fields need open grass, woodcutters need forest beside them, quarries need rock.');
   item('Grain', 'Early crops come in late spring, the full harvest each Restday of Reaping and Ashfall. What the granaries cannot hold rots.');
   item('Settlers', 'They come when there are beds, grain to last to next Longlight, and goodwill. Nobody travels in deep winter.');
-  item('Quarters', 'With 20 folk, choose Quarters in the build menu. Each brings a hero: Erwin, Pike, The Fox or Simonus.');
-  item('Threats', 'From harvest, Augers raid from their eyries and the Wither creeps in from the east. Muster bands at the keep, tap a band, then tap where it goes.');
-  item('Looking', 'Drag to look around. Pinch or use the wheel to zoom. Tap the keep to set the tithe.');
+  item('Quarters', `With 20 folk, choose Quarters in the build menu. Six heroes want to settle, but the Reach has room for ${G.QUARTER_MAX}.`);
+  item('Threats', 'From harvest, Augers raid from their eyries and the Wither creeps in. Muster bands at the keep, tap a band, then tap where it goes.');
+  item('Old holds', 'Stone golems guard two old holds. Break them for stone and crowns. Arm the bands at a forge-yard first.');
+  item('Looking', 'Drag to look around; pinch or use the wheel to zoom. The button at the top left switches to a flat grid.');
   showCard([el('h2', null, 'How the Reach works'), rule(), L, el('div', 'cbtns', null)], true, 'wide');
   card.querySelector('.cbtns').append(btn('big', 'Back to the Reach', hideCard));
 }
@@ -1864,6 +2057,8 @@ function showYearEnd() {
   if (Y.totals.brought) row('Wanderers brought back', fmt(Y.totals.brought));
   if (Y.totals.fell) row('Folk who fell', fmt(Y.totals.fell));
   if (Y.totals.eyries) row('Eyries broken', fmt(Y.totals.eyries));
+  if (Y.totals.holds) row('Old holds broken', fmt(Y.totals.holds));
+  if (Y.totals.hunt) row('Game from the hunters', fmt(Y.totals.hunt));
   row('Grain left for spring', fmt(Y.end.grain));
   const b = el('div', 'cbtns');
   b.append(btn('big', `Begin year ${S.year + 1}`, () => { G.nextYear(S); save(); hideCard(); hud(); }));
@@ -1874,11 +2069,11 @@ function showYearEnd() {
 function showHero(a) {
   const H = G.HEROES[a.hero], def = G.BUILDINGS[H.quarter];
   const fig = el('div', 'hcard');
-  const im = heroImg(a.hero); im.className = 'hbig';
+  const im = heroImg(a.hero); im.className = im.classList.contains('none') ? 'hbig none' : 'hbig';
   fig.append(im);
   const b = el('div', 'cbtns');
   b.append(btn('big', a.hero === 'fox' ? 'Welcome' : `Welcome, ${H.name}`, () => { S.arrivals.shift(); save(); hideCard(); }));
-  scene('hero-' + a.hero, `${a.hero}-arrive`);
+  scene(Snd.TRACKS['hero-' + a.hero] ? 'hero-' + a.hero : 'calm', `${a.hero}-arrive`);
   showCard([el('div', 'kick', 'A hero comes to the Reach'), el('h2', null, H.name), fig, el('p', 'hq', `\u201c${H.arrive}\u201d`), rule(), el('p', 'tiny', `${def.levels[0].name}: ${whatItDoes(H.quarter, def.levels[0])}.`), b]);
 }
 // The three roads, chosen once at the start. Names and goals are drafts.
@@ -2143,12 +2338,13 @@ function showTree(tab = 'b') {
       let needs = [tick(S.people >= n.people, `${n.people} folk`)];
       for (const h of n.has) needs.push(tick(has(h), G.BUILDINGS[h].name));
       if (def.near === 'water') needs.push(el('span', 'no', '\u25cb Beside water'));
+      if (def.near === 'forest') needs.push(el('span', 'no', '\u25cb Beside forest'));
       if (has(k)) needs = [tick(true, `${G.HEROES[def.hero].name} lives here`)];
-      const im = heroImg(def.hero); im.className = 'tic hp';
+      const im = heroImg(def.hero); im.className = im.classList.contains('none') ? 'tic hp hpt none' : 'tic hp';
       row(im, def.name, lv(k), needs);
     }
     const mw = G.musterWhyNot(S);
-    list.append(el('p', 'tiny', `Bands: muster at the keep once the Reach has 20 folk, while half the Reach stays at work.${S.bands.length ? '' : mw ? ` Right now: ${mw}` : ' You can muster one now.'}`));
+    list.append(el('p', 'tiny', `The Reach has room for ${G.QUARTER_MAX} of these ${G.QUARTER_ORDER.length}, so choose: ${G.quartersSettled(S)} settled. Bands: muster at the keep at 20 folk.${S.bands.length ? '' : mw ? ` Right now: ${mw}` : ' You can muster one now.'}`));
   }
   const b = el('div', 'cbtns'); b.append(btn('big', 'Back to the Reach', hideCard));
   showCard([el('h2', null, 'The building tree'), rule(), tabs, list, b], true, 'wide treecard');

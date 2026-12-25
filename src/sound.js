@@ -31,6 +31,7 @@ export const TRACKS = {
   yearend: 'music/lush.mp3', // A Lush Place: the year's ledger
   'hero-erwin': 'music/hero-erwin.mp3', 'hero-pike': 'music/hero-pike.mp3', // Erwin's Ember; Pike's Half-Inch
   'hero-fox': 'music/hero-fox.mp3', 'hero-simonus': 'music/hero-simonus.mp3', // The Fox; Timeless Resonance
+  'hero-gideon': 'music/hero-gideon.mp3', // Gideon's Childhood
 };
 const BATTLE = new Set(['raid', 'assault']);
 const els = {}; // one player per file, so a track picks up where it left off
