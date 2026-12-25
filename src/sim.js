@@ -6,7 +6,7 @@
 // the heroes who settle them. Milestone 4: the Wither, Auger raids, the Processed, and bands.
 // Quarter names, bonuses, every hero line, band names and threat numbers are drafts for Eric.
 
-export const VERSION = '0.12.0';
+export const VERSION = '0.13.0';
 export const SAVE_KEY = 'lr-save';
 
 // The Wellon year as the game counts it, from planting to the end of winter. Month names are
@@ -292,6 +292,7 @@ export function newGame({ seed = 1 + Math.floor(Math.random() * 1e6) } = {}) {
   place(S, 'keep', keep.x, keep.y, 0, true);
   setupThreats(S);
   setupHolds(S);
+  syncFolk(S);
   S.yearStart = yearMark(S);
   return S;
 }
@@ -359,7 +360,7 @@ export function upkeepDue(S) { let n = 0; for (const b of S.buildings) { const l
 export function jobs(S) { let n = 0; for (const b of S.buildings) { const l = working(b); if (l && l.jobs) n += l.jobs; } return n; }
 // Everyone works the buildings evenly when there are more jobs than folk.
 export const bandMen = (S) => (S.bands || []).reduce((n, b) => n + b.men, 0);
-export const workers = (S) => Math.max(0, S.people - bandMen(S));
+export const workers = (S) => Math.max(0, S.people - bandMen(S) - ((S.folk || []).filter((p) => p.practise && !p.band).length));
 export const staffing = (S) => { const j = jobs(S); return j === 0 ? 1 : Math.min(1, workers(S) / j); };
 export const idle = (S) => Math.max(0, workers(S) - jobs(S));
 
@@ -559,27 +560,27 @@ function restday(S) {
   if (share) {
     let g = 0;
     for (const b of S.buildings) if (b.kind === 'field' && !withered(S, b.x, b.y)) { const l = working(b); if (l) g += l.grain * st * share * fitness(b) * tools(S); }
-    g = Math.round(g);
+    g = Math.round(g * tradeBoost(S, 'farm'));
     if (g > 0) { S.grain += g; S.totals.harvest += g; if (share === 1) note(S, `Harvest: ${g} grain gathered.`, 'good', 'harvest'); }
   }
   // Timber.
   let w = 0;
   for (const b of S.buildings) if (b.kind === 'woodcut' && liveForest(S, b.x, b.y)) { const l = working(b); if (l) w += l.timber * st * (winter ? 0.5 : 1) * fitness(b) * tools(S); }
-  w = Math.round(w * (1 + bonus(S, 'woods')));
+  w = Math.round(w * (1 + bonus(S, 'woods')) * tradeBoost(S, 'wood'));
   S.timber += w; S.totals.timber += w;
   // Game from the woodsmen's hunters, less in winter.
-  const hunt = Math.round(bonus(S, 'hunt') * st * (winter ? 0.5 : 1));
+  const hunt = Math.round(bonus(S, 'hunt') * st * (winter ? 0.5 : 1) * tradeBoost(S, 'hunt'));
   if (hunt > 0) { S.grain += hunt; S.totals.hunt = (S.totals.hunt || 0) + hunt; }
   // Stone.
   let sn = 0;
   for (const b of S.buildings) if (b.kind === 'quarry') { const l = working(b); if (l) sn += l.stone * st * (winter ? 0.5 : 1) * fitness(b) * tools(S); }
-  sn = Math.round(sn);
+  sn = Math.round(sn * tradeBoost(S, 'stone'));
   S.stone += sn; S.totals.stone += sn;
   // Taxes, more with a market, into a chest that holds only so much.
   const tx = Math.round(S.people * TAX[S.tax].perHead * (0.6 + S.mood / 250) * (1 + trade(S).trade));
   S.crowns += tx; S.totals.taxes += tx;
   // Trade at the dock.
-  const sea = seaTrade(S);
+  const sea = Math.round(seaTrade(S) * tradeBoost(S, 'sea'));
   if (sea > 0) { S.crowns += sea; S.totals.sea += sea; }
   const over = clampCrowns(S);
   if (over > 0 && !S.seen.chestFull) { S.seen.chestFull = true; note(S, `The keep's chest is full and ${over} crowns of tithe were turned away. A counting-house holds more.`, 'warn', 'coin'); }
@@ -655,6 +656,7 @@ function dayStep(S) {
     }
   }
   const mOld = monthOf(S);
+  folkDaily(S);
   unitsDaily(S);
   if (S.phase !== 'play') return;
   if (isRestday(S.day)) restday(S);
@@ -666,6 +668,114 @@ function dayStep(S) {
     if (m === 5) note(S, 'Reaping: the fields come in each Restday this month and next.', 'info', 'season');
     if (m === 9) note(S, 'Stillmarch: winter is here. Folk eat more and nobody travels.', 'warn', 'winter');
   }
+}
+
+
+// ---------- the folk of the Reach, one by one ----------
+// Every soul has a name, the trade they work, and how skilled they are in each trade. Folk work where the Reach
+// needs hands, unless the player sets one to a trade; working, or practising instead of working, makes them better.
+// A skilled trade brings in more, and a band mustered from a trade fights with that trade's skill. All drafts.
+export const TRADES = {
+  farm: { name: 'Farmer', work: 'Farming', at: ['field'], calling: 'farmhands' },
+  wood: { name: 'Woodcutter', work: 'Felling timber', at: ['woodcut'], calling: 'woodcutters' },
+  stone: { name: 'Quarryman', work: 'Cutting stone', at: ['quarry'], calling: 'quarrymen' },
+  hunt: { name: 'Hunter', work: 'Hunting', at: ['lodge'], calling: 'hunters' },
+  sea: { name: 'Dockhand', work: 'Working the dock', at: ['dock'], calling: 'dockhands' },
+  scout: { name: 'Scout', work: 'Keeping watch', at: ['roofs'], calling: 'scouts' },
+  smith: { name: 'Smith', work: 'At the forge', at: ['forge'], calling: 'smiths' },
+  mend: { name: 'Mender', work: 'Tending the hurt', at: ['keepers'], calling: 'wardens' },
+  hand: { name: 'Hand', work: 'Carrying and keeping', at: ['granary', 'counting', 'market', 'hall'], calling: 'farmhands' },
+};
+export const TRADE_ORDER = ['farm', 'wood', 'stone', 'hunt', 'sea', 'scout', 'smith', 'mend', 'hand'];
+export const SKILL_XP = [0, 8, 20, 40, 70, 110];
+export const SKILL_NAMES = ['Novice', 'Apprentice', 'Journeyman', 'Skilled', 'Expert', 'Master'];
+export const levelOf = (xp) => { let l = 0; for (let i = 0; i < SKILL_XP.length; i++) if ((xp || 0) >= SKILL_XP[i]) l = i; return l; };
+export const skillOf = (p, t) => levelOf(p.xp && p.xp[t]);
+const FIRST = ['Ada', 'Bram', 'Corin', 'Della', 'Edda', 'Finn', 'Gwen', 'Hal', 'Ivo', 'Jory', 'Kett', 'Lise', 'Mabb', 'Ned', 'Orla', 'Piers', 'Quill', 'Rhosyn', 'Sib', 'Tamsin', 'Ulf', 'Vesna', 'Wat', 'Yarrow', 'Bryn', 'Dunstan', 'Elsbet', 'Garrick', 'Hester', 'Isolde', 'Jem', 'Kester', 'Linnet', 'Merrin', 'Nell', 'Pell', 'Rook', 'Sorrel', 'Teague', 'Alder', 'Bettony', 'Cade', 'Daw', 'Ember', 'Fenna', 'Gil', 'Hobb', 'Ilse', 'Joss', 'Kit', 'Lark', 'Moss', 'Nan', 'Oswin', 'Perrin', 'Ros', 'Seth', 'Tilda', 'Una', 'Vale'];
+const LAST = ['Ashby', 'Brook', 'Carver', 'Dunn', 'Fallow', 'Greaves', 'Hollin', 'Kemp', 'Lowe', 'Marsh', 'Netter', 'Oakes', 'Pike', 'Reed', 'Sallow', 'Thatch', 'Underhill', 'Vane', 'Ware', 'Yeo'].filter((n) => n !== 'Pike');
+function newPerson(S, trade) {
+  const r = rng(S.seed * 101 + (S.folkId || 1) * 7919);
+  const id = S.folkId = (S.folkId || 1) + 1;
+  const xp = {}; for (const t of TRADE_ORDER) xp[t] = 0;
+  const born = trade || TRADE_ORDER[Math.floor(r() * 3)];
+  xp[born] = Math.floor(r() * 12); // some come already knowing a little of a trade
+  return { id, name: `${FIRST[Math.floor(r() * FIRST.length)]} ${LAST[Math.floor(r() * LAST.length)]}`, trade: born, pin: false, practise: false, band: null, xp, seed: r() };
+}
+// Folk not in a band and not practising do the work.
+export const practising = (S) => (S.folk || []).filter((p) => p.practise && !p.band).length;
+// Job places by trade, from the buildings that are working.
+export function tradeJobs(S) {
+  const n = {}; for (const t of TRADE_ORDER) n[t] = 0;
+  for (const b of S.buildings) { const l = working(b); if (!l || !l.jobs) continue; const t = TRADE_ORDER.find((k) => TRADES[k].at.includes(b.kind)) || 'hand'; n[t] += l.jobs; }
+  return n;
+}
+// The skill of those working a trade lifts what it brings in: up to a fifth more with masters.
+export function tradeSkill(S, t) {
+  const w = (S.folk || []).filter((p) => !p.band && !p.practise && p.trade === t);
+  return w.length ? w.reduce((a, p) => a + skillOf(p, t), 0) / w.length : 0;
+}
+export const tradeBoost = (S, t) => 1 + 0.04 * tradeSkill(S, t);
+// Keep one person for each soul, the right number in each band, and fill the jobs with the best hands.
+export function syncFolk(S) {
+  if (!Array.isArray(S.folk)) S.folk = [];
+  const live = new Set(S.bands.map((b) => b.id));
+  for (const p of S.folk) if (p.band && !live.has(p.band)) p.band = null;
+  // bands lose members when men fall, and take on folk of their calling's trade when they fill up
+  for (const b of S.bands) {
+    let mem = S.folk.filter((p) => p.band === b.id);
+    while (mem.length > b.men) { const gone = mem.pop(); S.folk = S.folk.filter((p) => p !== gone); }
+    if (mem.length < b.men) {
+      const t = TRADE_ORDER.find((k) => TRADES[k].calling === b.calling) || 'farm';
+      const free = S.folk.filter((p) => !p.band).sort((a, c) => (c.trade === t) - (a.trade === t) || skillOf(c, t) - skillOf(a, t));
+      for (const p of free.slice(0, b.men - mem.length)) { p.band = b.id; p.practise = false; }
+    }
+  }
+  while (S.folk.length < S.people) S.folk.push(newPerson(S));
+  if (S.folk.length > S.people) {
+    // those who leave are the least settled: unpinned, free, least skilled first
+    const order = S.folk.filter((p) => !p.band).sort((a, c) => (a.pin - c.pin) || (Math.max(...Object.values(a.xp)) - Math.max(...Object.values(c.xp))));
+    const drop = new Set(order.slice(0, S.folk.length - S.people));
+    S.folk = S.folk.filter((p) => !drop.has(p));
+  }
+  // work: pinned folk keep their trade; the rest fill the open places, best skill first, staying put where they can
+  const jobs = tradeJobs(S), filled = {}; for (const t of TRADE_ORDER) filled[t] = 0;
+  const free = S.folk.filter((p) => !p.band && !p.practise);
+  for (const p of free) if (p.pin) filled[p.trade] = (filled[p.trade] || 0) + 1;
+  const loose = free.filter((p) => !p.pin);
+  for (const p of loose) { if (p.trade !== 'idle' && filled[p.trade] < jobs[p.trade]) filled[p.trade]++; else p.trade = 'idle'; }
+  for (const t of TRADE_ORDER) {
+    if (filled[t] >= jobs[t]) continue;
+    const want = loose.filter((p) => p.trade === 'idle').sort((a, c) => skillOf(c, t) - skillOf(a, t) || (c.xp[t] || 0) - (a.xp[t] || 0));
+    for (const p of want.slice(0, jobs[t] - filled[t])) { p.trade = t; filled[t]++; }
+  }
+}
+// Each day: work and practice make folk better at their trade; bands drill in their calling's trade.
+function folkDaily(S) {
+  syncFolk(S);
+  for (const p of S.folk) {
+    if (p.band) { const b = S.bands.find((o) => o.id === p.band); const t = TRADE_ORDER.find((k) => TRADES[k].calling === (b && b.calling)) || 'farm'; gain(S, p, t, b && b.train > 0 ? 1.5 : 0.3); continue; }
+    if (p.trade === 'idle') continue;
+    gain(S, p, p.trade, p.practise ? 2.5 : 0.6);
+  }
+}
+function gain(S, p, t, n) {
+  const before = levelOf(p.xp[t]);
+  p.xp[t] = Math.min(SKILL_XP[SKILL_XP.length - 1], (p.xp[t] || 0) + n);
+  const after = levelOf(p.xp[t]);
+  if (after > before && after >= 3) note(S, `${p.name} is now ${SKILL_NAMES[after].toLowerCase()} as a ${TRADES[t].name.toLowerCase()}.`, 'good');
+}
+// The player's orders for one person.
+export function setTrade(S, p, t) {
+  if (!p || p.band || !TRADES[t]) return false;
+  p.trade = t; p.pin = true; return true;
+}
+export function freeTrade(S, p) { if (!p || p.band) return false; p.pin = false; p.practise = false; syncFolk(S); return true; }
+export function setPractise(S, p, on) { if (!p || p.band) return false; p.practise = !!on; if (on) p.pin = true; return true; }
+// A band fights better when its folk are skilled in its calling's trade.
+export function bandSkill(S, b) {
+  const t = TRADE_ORDER.find((k) => TRADES[k].calling === b.calling) || 'farm';
+  const m = (S.folk || []).filter((p) => p.band === b.id);
+  return m.length ? m.reduce((a, p) => a + skillOf(p, t), 0) / m.length : 0;
 }
 
 // Advance by real seconds at a speed. Returns how many days passed.
@@ -836,27 +946,107 @@ function setupThreats(S) {
 // A flock or wanderers are seen once near the Reach, or from the start with The Fox on the rooftops.
 export const seenFoe = (S, f) => { if (bonus(S, 'watch') > 0) return true; const k = keepOf(S); return Math.hypot(f.x - k.x - 1, f.y - k.y - 1) <= reachRadius(S) + 4; };
 export const inForest = (S, x, y) => liveForest(S, Math.round(x), Math.round(y)) || (tileAt(S, Math.round(x), Math.round(y)) === 'forest' && !withered(S, Math.round(x), Math.round(y)));
-export const bandPower = (S, b) => b.men * BAND.each * (1 + 2 * bonus(S, 'tools')) * (0.4 + 0.6 * b.hp / 100) * (inForest(S, b.x, b.y) ? 1 + bonus(S, 'forest') : 1);
+// What each band is made of: the folk mustered from one kind of work bring that work's skills. All drafts.
+// vs: strength against Augers, grey wanderers, an eyrie or an old hold; forest: more among trees; speed; heal: health back each day.
+export const CALLINGS = {
+  farmhands: { name: 'Farmhands', from: null, cost: 40, blurb: 'Pitchforks and flails. Cheap to muster and steady.', heal: 3, vs: {} },
+  woodcutters: { name: 'Woodcutters', from: 'woodcut', cost: 50, blurb: 'Axes and hard hands. Much stronger among trees.', forest: 0.35, vs: {} },
+  quarrymen: { name: 'Quarrymen', from: 'quarry', cost: 55, blurb: 'Hammers and picks. They break stone golems even without forged steel.', vs: { hold: 1.6 }, stone: true },
+  hunters: { name: 'Hunters', from: 'lodge', cost: 60, blurb: 'Gideon\u2019s bowmen. They bring down flyers.', vs: { augers: 1.5, eyrie: 1.3 } },
+  dockhands: { name: 'Dockhands', from: 'dock', cost: 55, blurb: 'Hooks, nets and quick feet. Fast, and good against flocks.', speed: 1.3, vs: { augers: 1.25 } },
+  scouts: { name: 'Scouts', from: 'roofs', cost: 55, blurb: 'The Fox\u2019s watchers. The fastest band in the Reach.', speed: 1.5, vs: { augers: 1.1 } },
+  smiths: { name: 'Smiths', from: 'forge', cost: 70, blurb: 'Erwin\u2019s smiths in their own mail. Hit hard and get hurt less.', pow: 1.15, hurt: 0.8, stone: true, vs: {} },
+  wardens: { name: 'Keepers\u2019 wardens', from: 'keepers', cost: 50, blurb: 'Staves and patience. Best with grey wanderers, and they mend fast.', heal: 6, vs: { processed: 1.5 } },
+};
+export const CALLING_ORDER = ['farmhands', 'woodcutters', 'quarrymen', 'hunters', 'dockhands', 'scouts', 'smiths', 'wardens'];
+// Gear each band can be given, step by step. Names, costs and numbers are drafts.
+export const GEAR = {
+  arms: { name: 'Arms', tiers: [
+    { name: 'Pitchforks and clubs', pow: 1, text: 'What folk brought from home.' },
+    { name: 'Spears', pow: 1.25, cost: { crowns: 30, timber: 15 }, text: 'Ash spears from the woodcutters.' },
+    { name: 'Iron spears and axes', pow: 1.55, cost: { crowns: 60, timber: 10, stone: 20 }, forge: 0, text: 'Iron heads from a forge-yard. Bites stone.' },
+    { name: 'Erwin\u2019s steel', pow: 1.9, cost: { crowns: 120, timber: 10, stone: 40 }, forge: 1, text: 'Steel that never breaks, from a smithy row.' },
+  ] },
+  armour: { name: 'Armour', tiers: [
+    { name: 'Homespun', hurt: 1, text: 'Wool and leather aprons.' },
+    { name: 'Padded jerkins', hurt: 0.8, cost: { crowns: 25, timber: 10 }, text: 'Quilted coats that take a blow.' },
+    { name: 'Mail shirts', hurt: 0.62, cost: { crowns: 70, timber: 0, stone: 30 }, forge: 0, text: 'Riveted rings from a forge-yard.' },
+    { name: 'Plate and helms', hurt: 0.45, cost: { crowns: 140, timber: 0, stone: 50 }, forge: 2, text: 'Full plate from a great forge.' },
+  ] },
+  kit: { name: 'Boots and packs', tiers: [
+    { name: 'Bare feet and bundles', speed: 1, text: 'They walk where they must.' },
+    { name: 'Good boots', speed: 1.15, cost: { crowns: 20, timber: 5 }, text: 'Stout boots for the long roads.' },
+    { name: 'Pack ponies', speed: 1.3, cost: { crowns: 60, timber: 0 }, market: true, text: 'Ponies from the market carry the load.' },
+  ] },
+};
+export const GEAR_ORDER = ['arms', 'armour', 'kit'];
+// Bands that win fights grow seasoned, then veteran.
+export const RANKS = [{ name: 'Green', wins: 0, pow: 1 }, { name: 'Seasoned', wins: 2, pow: 1.1 }, { name: 'Veteran', wins: 5, pow: 1.2 }];
+export const callingOf = (b) => CALLINGS[b.calling] || CALLINGS.farmhands;
+export const gearOf = (b, slot) => GEAR[slot].tiers[Math.min(GEAR[slot].tiers.length - 1, Math.max(0, (b.gear && b.gear[slot]) || 0))];
+export const rankOf = (b) => { let r = RANKS[0]; for (const k of RANKS) if ((b.wins || 0) >= k.wins) r = k; return r; };
+export const bandSpeed = (b) => (callingOf(b).speed || 1) * (gearOf(b, 'kit').speed || 1);
+export const bandHurt = (b) => (gearOf(b, 'armour').hurt || 1) * (callingOf(b).hurt || 1);
+// A band can break stone with forged arms, a forge-yard's tools, or a calling that knows stone.
+export const breaksStone = (S, b) => bonus(S, 'tools') > 0 || ((b.gear && b.gear.arms) || 0) >= 2 || !!callingOf(b).stone;
+export const bandPower = (S, b, vs = null) => {
+  const C = callingOf(b);
+  const forest = inForest(S, b.x, b.y) ? 1 + bonus(S, 'forest') + (C.forest || 0) : 1;
+  const against = vs ? (C.vs[vs] || 1) * (vs === 'hold' && !breaksStone(S, b) ? HOLD.unforged : 1) : 1;
+  return b.men * BAND.each * (1 + 2 * bonus(S, 'tools')) * (0.4 + 0.6 * b.hp / 100) * forest * (gearOf(b, 'arms').pow || 1) * (C.pow || 1) * rankOf(b).pow * (1 + 0.05 * bandSkill(S, b)) * against;
+};
+// Why a band can't take the next step of a kind of gear, or ''.
+export function gearWhyNot(S, b, slot) {
+  const lv = (b.gear && b.gear[slot]) || 0, next = GEAR[slot].tiers[lv + 1];
+  if (!next) return 'The best there is.';
+  if (b.train > 0) return 'Still training.';
+  if (next.forge != null) { const f = S.buildings.find((o) => o.kind === 'forge' && (o.work <= 0 || o.level > 0)); const fl = f ? (f.work <= 0 ? f.level : f.level - 1) : -1; if (fl < next.forge) return `Needs a ${BUILDINGS.forge.levels[next.forge].name.toLowerCase()}.`; }
+  if (next.market && !S.buildings.some((o) => o.kind === 'market' && (o.work <= 0 || o.level > 0))) return 'Needs a market.';
+  if (!canAfford(S, next.cost)) return 'Not enough in the stores.';
+  return '';
+}
+export function upgradeGear(S, b, slot) {
+  if (gearWhyNot(S, b, slot)) return false;
+  b.gear = { arms: 0, armour: 0, kit: 0, ...(b.gear || {}) };
+  const next = GEAR[slot].tiers[b.gear[slot] + 1];
+  pay(S, next.cost);
+  b.gear[slot]++;
+  note(S, `${b.name} now has ${next.name.toLowerCase()}.`, 'info', 'upgrade');
+  return true;
+}
 export const foePower = (f) => f.n * FOES[f.kind].each;
 export const eyriePower = (S) => EYRIE.base + EYRIE.perYear * (S.year - 1);
-export function musterWhyNot(S) {
+// Why a band can't be mustered now ('' if it can). With a calling, also whether that work is in the Reach.
+export function musterWhyNot(S, calling = 'farmhands') {
   if (S.phase !== 'play') return 'Not now.';
   if (S.bands.length >= BAND.max) return `The Reach can keep ${BAND.max} bands.`;
   if (S.people < 20) return 'Needs 20 folk in the Reach.';
   if (bandMen(S) + BAND.men > S.people / 2) return 'Half the Reach must stay at work.';
-  if (S.crowns < BAND.cost) return `Needs ${BAND.cost} crowns.`;
+  const C = CALLINGS[calling] || CALLINGS.farmhands;
+  if (C.from && !S.buildings.some((o) => o.kind === C.from && (o.work <= 0 || o.level > 0))) return `Needs a ${BUILDINGS[C.from].name.toLowerCase()}.`;
+  if (S.crowns < C.cost) return `Needs ${C.cost} crowns.`;
   return '';
 }
-export function muster(S) {
-  if (musterWhyNot(S)) return null;
-  const k = keepOf(S);
-  S.crowns -= BAND.cost; S.totals.spent += BAND.cost;
+export function muster(S, calling = 'farmhands') {
+  if (!CALLINGS[calling]) calling = 'farmhands';
+  if (musterWhyNot(S, calling)) return null;
+  const k = keepOf(S), C = CALLINGS[calling];
+  S.crowns -= C.cost; S.totals.spent += C.cost;
   const used = new Set(S.bands.map((b) => b.name));
   const name = BAND_NAMES.find((n) => !used.has(n)) || `Band ${S.unitId}`;
-  const b = { id: S.unitId++, name, men: BAND.men, hp: 100, x: k.x + 1, y: k.y + 2.2, tx: null, ty: null, ox: k.x + 1, oy: k.y + 2.2, train: BAND.days, goal: null };
+  const b = { id: S.unitId++, name, calling, gear: { arms: 0, armour: 0, kit: 0 }, wins: 0, men: BAND.men, hp: 100, x: k.x + 1, y: k.y + 2.2, tx: null, ty: null, ox: k.x + 1, oy: k.y + 2.2, train: BAND.days, goal: null };
   S.bands.push(b);
-  note(S, `${name} begins training at the keep.`, 'info', 'muster');
+  note(S, `${name} (${C.name.toLowerCase()}) begins training at the keep.`, 'info', 'muster');
   return b;
+}
+// A win makes a band more seasoned, and says so when it reaches a new rank.
+function won(S, side) {
+  for (const o of side) {
+    const before = rankOf(o);
+    o.wins = (o.wins || 0) + 1;
+    const after = rankOf(o);
+    if (after !== before) note(S, `${o.name} is ${after.name.toLowerCase()} now, and fights better for it.`, 'good', 'horn');
+  }
 }
 // When folk leave, bands give up men so that at least half the Reach is left to work.
 function trimBands(S) {
@@ -885,12 +1075,13 @@ function fight(S, b, f) {
   const r = rng(S.seed + S.day * 13 + b.id * 7 + f.id)();
   // every ready band close by joins the fight
   const side = S.bands.filter((o) => o.train <= 0 && Math.hypot(o.x - f.x, o.y - f.y) < 1.6);
-  const bp = side.reduce((n, o) => n + bandPower(S, o), 0) * (0.85 + r * 0.3), fp = foePower(f);
-  for (const o of side) if (o !== b) o.hp = Math.max(10, o.hp - Math.round(30 * fp / bp));
+  const bp = side.reduce((n, o) => n + bandPower(S, o, f.kind), 0) * (0.85 + r * 0.3), fp = foePower(f);
+  for (const o of side) if (o !== b) o.hp = Math.max(10, o.hp - Math.round(30 * fp / bp * bandHurt(o)));
   const k = keepOf(S);
   if (bp >= fp) {
-    b.hp = Math.max(10, b.hp - Math.round(45 * fp / bp));
-    const lost = fp / bp > 0.75 ? 1 : 0;
+    won(S, side);
+    b.hp = Math.max(10, b.hp - Math.round(45 * fp / bp * bandHurt(b)));
+    const lost = fp / bp > 0.75 && bandHurt(b) > 0.5 ? 1 : 0;
     if (lost) { b.men -= lost; S.people -= lost; S.totals.fell += lost; }
     if (f.kind === 'augers') {
       S.totals.turned++; S.life.turned++;
@@ -898,7 +1089,7 @@ function fight(S, b, f) {
     } else {
       // Simonus's song brings the Processed back to themselves; without it they are led beyond the border.
       // Simonus's song or the Keepers bring the Processed back to themselves; without them they are led beyond the border.
-      const song = bonus(S, 'song') > 0, keep = bonus(S, 'turn') > 0;
+      const song = bonus(S, 'song') > 0, keep = bonus(S, 'turn') > 0 || side.some((o) => o.calling === 'wardens');
       if (song || keep) {
         let n = Math.max(0, Math.min(f.n, beds(S) - S.people));
         while (n > 0 && !foodLasts(S, S.people + n).enough) n--;
@@ -909,8 +1100,8 @@ function fight(S, b, f) {
     }
     S.foes = S.foes.filter((o) => o !== f);
   } else {
-    b.hp = Math.max(5, b.hp - 50);
-    const lost = Math.min(b.men - 1, 2);
+    b.hp = Math.max(5, b.hp - Math.round(50 * bandHurt(b)));
+    const lost = Math.min(b.men - 1, Math.round(2 * bandHurt(b)));
     b.men -= lost; S.people -= lost; S.totals.fell += lost;
     f.n = Math.max(1, Math.ceil(f.n * 0.6));
     note(S, `${b.name} was beaten back by the ${FOES[f.kind].name.toLowerCase()}. ${lost} fell. The band is going home to the keep.`, 'bad', 'defeat');
@@ -921,17 +1112,18 @@ function assault(S, b, e) {
   const r = rng(S.seed + S.day * 17 + b.id * 5 + e.id)();
   // every band at the eyrie joins in
   const side = S.bands.filter((o) => o.train <= 0 && Math.hypot(o.x - e.x - 0.5, o.y - e.y - 1.1) < 1.6);
-  const bp = side.reduce((n, o) => n + bandPower(S, o), 0) * (0.85 + r * 0.3), ep = eyriePower(S);
+  const bp = side.reduce((n, o) => n + bandPower(S, o, 'eyrie'), 0) * (0.85 + r * 0.3), ep = eyriePower(S);
   const k = keepOf(S);
-  for (const o of side) if (o !== b) { o.hp = Math.max(10, o.hp - 30); o.tx = k.x + 1; o.ty = k.y + 2.2; o.goal = null; }
+  for (const o of side) if (o !== b) { o.hp = Math.max(10, o.hp - Math.round(30 * bandHurt(o))); o.tx = k.x + 1; o.ty = k.y + 2.2; o.goal = null; }
   if (bp >= ep) {
     e.cleared = true; S.totals.eyries++; S.life.eyries++;
-    b.hp = Math.max(10, b.hp - 40);
+    won(S, side);
+    b.hp = Math.max(10, b.hp - Math.round(40 * bandHurt(b)));
     S.crowns += EYRIE.reward; clampCrowns(S);
     note(S, `${side.length > 1 ? 'Your bands' : b.name} broke the Auger eyrie and brought back ${EYRIE.reward} crowns of what the flock had taken.`, 'good', 'eyrie');
   } else {
-    b.hp = Math.max(5, b.hp - 55);
-    const lost = Math.min(b.men - 1, 3);
+    b.hp = Math.max(5, b.hp - Math.round(55 * bandHurt(b)));
+    const lost = Math.min(b.men - 1, Math.round(3 * bandHurt(b)));
     b.men -= lost; S.people -= lost; S.totals.fell += lost;
     note(S, `The eyrie was too strong for ${b.name}. ${lost} fell. Better gear from a forge-yard, or two bands, might break it.`, 'bad', 'defeat');
   }
@@ -940,21 +1132,22 @@ function assault(S, b, e) {
 function assaultHold(S, b, h) {
   const r = rng(S.seed + S.day * 19 + b.id * 3 + h.id)();
   const side = S.bands.filter((o) => o.train <= 0 && Math.hypot(o.x - h.x - 0.5, o.y - h.y - 1.1) < 1.6);
-  const forged = bonus(S, 'tools') > 0;
-  const bp = side.reduce((n, o) => n + bandPower(S, o), 0) * (forged ? 1 : HOLD.unforged) * (0.85 + r * 0.3), hp = holdPower(S);
+  const forged = side.some((o) => breaksStone(S, o));
+  const bp = side.reduce((n, o) => n + bandPower(S, o, 'hold'), 0) * (0.85 + r * 0.3), hp = holdPower(S);
   const k = keepOf(S);
-  for (const o of side) if (o !== b) { o.hp = Math.max(10, o.hp - 30); o.tx = k.x + 1; o.ty = k.y + 2.2; o.goal = null; }
+  for (const o of side) if (o !== b) { o.hp = Math.max(10, o.hp - Math.round(30 * bandHurt(o))); o.tx = k.x + 1; o.ty = k.y + 2.2; o.goal = null; }
   if (bp >= hp) {
     h.cleared = true; S.totals.holds = (S.totals.holds || 0) + 1; S.life.holds = (S.life.holds || 0) + 1;
-    b.hp = Math.max(10, b.hp - 45);
+    won(S, side);
+    b.hp = Math.max(10, b.hp - Math.round(45 * bandHurt(b)));
     S.crowns += HOLD.crowns; clampCrowns(S); S.stone += HOLD.stone; S.totals.stone += HOLD.stone;
     note(S, `${side.length > 1 ? 'Your bands' : b.name} broke the stone golems at the old hold, and brought back ${HOLD.stone} cut stone and ${HOLD.crowns} old crowns.`, 'good', 'eyrie');
     if (S.heroes.erwin) { note(S, 'Erwin: \u201cThat\u2019s good old stone. Whoever built that hold knew their trade.\u201d', 'hero', null, 'erwin-hold'); S.log[S.log.length - 1].hero = 'erwin'; }
   } else {
-    b.hp = Math.max(5, b.hp - 55);
-    const lost = Math.min(b.men - 1, 2);
+    b.hp = Math.max(5, b.hp - Math.round(55 * bandHurt(b)));
+    const lost = Math.min(b.men - 1, Math.round(2 * bandHurt(b)));
     b.men -= lost; S.people -= lost; S.totals.fell += lost;
-    note(S, `The golems held the old hold against ${b.name}. ${lost} fell. ${forged ? 'Two bands together might break them.' : 'Only forged steel bites stone. A forge-yard would arm the bands.'}`, 'bad', 'defeat');
+    note(S, `The golems held the old hold against ${b.name}. ${lost} fell. ${forged ? 'Two bands together might break them.' : 'Only forged steel bites stone. Iron arms, a forge-yard, quarrymen or smiths would break them.'}`, 'bad', 'defeat');
   }
   b.tx = k.x + 1; b.ty = k.y + 2.2; b.goal = null;
 }
@@ -967,7 +1160,8 @@ function unitsDaily(S) {
     if (b.train > 0) { b.train = Math.max(0, b.train - 1); if (b.train === 0) note(S, `${b.name} is trained and ready. Tap the band to send it.`, 'good', 'horn'); continue; }
     const home = Math.hypot(b.x - k.x - 1, b.y - k.y - 1) < 2.5;
     const heal = bonus(S, 'heal');
-    b.hp = Math.min(100, b.hp + (home ? 12 + heal : 3 + heal / 2));
+    const ch = callingOf(b).heal || 0;
+    b.hp = Math.min(100, b.hp + (home ? 12 + heal + ch : 3 + heal / 2 + ch / 2));
     // at the keep, idle folk fill the band's empty places, one a day
     if (home && b.men < BAND.men && bandMen(S) < S.people / 2 - 1) b.men++;
     if (b.goal && b.goal.kind === 'foe') {
@@ -977,7 +1171,7 @@ function unitsDaily(S) {
       else { b.tx = f.x; b.ty = f.y; }
     }
     if (b.tx != null) {
-      const there = step(b, b.tx, b.ty, BAND.speed * (winter ? 0.75 : 1));
+      const there = step(b, b.tx, b.ty, BAND.speed * bandSpeed(b) * (winter ? 0.75 : 1));
       if (there) {
         if (b.goal && b.goal.kind === 'eyrie') { const e = S.eyries.find((o) => o.id === b.goal.id); if (e && !e.cleared) assault(S, b, e); }
         if (b.goal && b.goal.kind === 'hold') { const h = S.holds.find((o) => o.id === b.goal.id); if (h && !h.cleared) assaultHold(S, b, h); }
@@ -1092,7 +1286,17 @@ export function restore(text) {
     S.life = { ...freshLife(), ...(S.life || {}) };
     S.won = !!S.won;
     S.bands = S.bands.filter((b) => Number.isFinite(b.x) && Number.isFinite(b.men));
+    if (!Array.isArray(S.folk)) S.folk = [];
+    S.folk = S.folk.filter((p) => p && Number.isFinite(p.id) && p.xp && typeof p.xp === 'object');
+    for (const p of S.folk) { for (const t of TRADE_ORDER) if (!Number.isFinite(p.xp[t])) p.xp[t] = 0; if (!TRADES[p.trade] && p.trade !== 'idle') p.trade = 'idle'; }
+    for (const b of S.bands) {
+      if (!CALLINGS[b.calling]) b.calling = 'farmhands';
+      const g = b.gear && typeof b.gear === 'object' ? b.gear : {};
+      b.gear = {}; for (const k of GEAR_ORDER) b.gear[k] = Math.max(0, Math.min(GEAR[k].tiers.length - 1, Number.isInteger(g[k]) ? g[k] : 0));
+      if (!Number.isFinite(b.wins)) b.wins = 0;
+    }
     S.foes = S.foes.filter((f) => Number.isFinite(f.x) && ['augers', 'processed'].includes(f.kind));
+    syncFolk(S);
     S.dayFrac = 0;
     return S;
   } catch { return null; }
