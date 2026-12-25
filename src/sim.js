@@ -1,0 +1,1034 @@
+// The Lost Reach: the game's rules, with no drawing or page code, so tests can run it in Node.
+// Milestone 1 (greybox): a map, the keep, fields, cottages, granaries and woodcutters' camps,
+// one Wellon year of seasons, settlers, food, crowns, timber and the year's end.
+// Milestone 5: titles, Ouldeon's scenes and the three roads to victory (all names and lines drafts).
+// Milestone 2: stone, counting-houses, a market, upkeep and wear, feasts. Milestone 3: quarters and
+// the heroes who settle them. Milestone 4: the Wither, Auger raids, the Processed, and bands.
+// Quarter names, bonuses, every hero line, band names and threat numbers are drafts for Eric.
+
+export const VERSION = '0.10.0';
+export const SAVE_KEY = 'lr-save';
+
+// The Wellon year as the game counts it, from planting to the end of winter. Month names are
+// canon (the bible's calendar); starting the game year at Seedfall is a game choice.
+export const MONTHS = ['Seedfall', 'Greenrise', 'Longlight', 'Highsun', 'Goldturn', 'Reaping',
+  'Ashfall', 'Greymarch', 'Ironmonth', 'Stillmarch', 'Deepcold', 'Thawrise'];
+export const SEASONS = ['spring', 'spring', 'spring', 'summer', 'summer', 'summer',
+  'autumn', 'autumn', 'autumn', 'winter', 'winter', 'winter'];
+export const DAYS_PER_MONTH = 28; // four weeks, each ending on a Restday
+export const DAYS_PER_YEAR = DAYS_PER_MONTH * MONTHS.length;
+export const HARVEST_MONTHS = [5, 6]; // Reaping and Ashfall
+export const EARLY_MONTHS = [2, 3, 4]; // Longlight to Goldturn: early crops, a fifth of a harvest each week
+export const EARLY_SHARE = 0.2;
+export const WINTER_MONTHS = [9, 10, 11];
+export const SPEEDS = [1, 2, 3, 5, 10];
+export const DAY_SECONDS = 6; // real seconds per day at 1x: a year is about 34 minutes
+
+export const MAP_W = 30;
+export const MAP_H = 22;
+
+export const TAX = {
+  low: { name: 'Low', perHead: 0.3, mood: 14, blurb: 'Folk are glad of it and come more readily.' },
+  fair: { name: 'Fair', perHead: 0.6, mood: 0, blurb: 'The usual tithe.' },
+  high: { name: 'High', perHead: 1.0, mood: -18, blurb: 'Fills the chest; folk grumble and some leave.' },
+};
+
+// Building levels. cost is paid to build or reach that level; days is how long the work takes.
+export const BUILDINGS = {
+  keep: {
+    name: 'The keep', on: [], size: 2,
+    levels: [{ name: 'The keep', beds: 12, store: 500, jobs: 0 }],
+    blurb: 'Your seat. Holds a little grain and houses the first folk.',
+  },
+  field: {
+    name: 'Field', on: ['grass'],
+    blurb: 'Grows grain: early crops in summer, then the full harvest in Reaping and Ashfall.',
+    levels: [
+      { name: 'Field', cost: { crowns: 15, timber: 0 }, days: 4, jobs: 3, grain: 46 },
+      { name: 'Farm', cost: { crowns: 60, timber: 20 }, days: 8, jobs: 5, grain: 88, upkeep: 1 },
+      { name: 'Great farm', cost: { crowns: 150, timber: 45, stone: 25 }, days: 12, jobs: 7, grain: 140, upkeep: 2 },
+    ],
+  },
+  cottage: {
+    name: 'Cottage', on: ['grass', 'hill'],
+    blurb: 'Beds for settlers. Nobody stays without a roof.',
+    levels: [
+      { name: 'Cottage', cost: { crowns: 20, timber: 15 }, days: 6, beds: 6 },
+      { name: 'House', cost: { crowns: 45, timber: 30, stone: 10 }, days: 9, beds: 10, upkeep: 1 },
+      { name: 'Longhouse', cost: { crowns: 100, timber: 60, stone: 35 }, days: 14, beds: 16, upkeep: 2 },
+    ],
+  },
+  granary: {
+    name: 'Granary', on: ['grass', 'hill'],
+    blurb: 'Holds grain. Whatever the stores cannot hold rots.',
+    levels: [
+      { name: 'Granary', cost: { crowns: 30, timber: 25 }, days: 7, jobs: 1, store: 350 },
+      { name: 'Great granary', cost: { crowns: 80, timber: 50, stone: 20 }, days: 10, jobs: 2, store: 800, upkeep: 1 },
+      { name: 'Tithe barn', cost: { crowns: 160, timber: 90, stone: 50 }, days: 14, jobs: 3, store: 1500, upkeep: 2 },
+    ],
+  },
+  woodcut: {
+    name: "Woodcutters' camp", on: ['grass', 'hill'], near: 'forest',
+    blurb: 'Fells timber from the forest beside it. Slow in winter.',
+    levels: [
+      { name: "Woodcutters' camp", cost: { crowns: 20, timber: 0 }, days: 4, jobs: 3, timber: 9 },
+      { name: "Woodcutters' lodge", cost: { crowns: 55, timber: 15 }, days: 8, jobs: 4, timber: 16, upkeep: 1 },
+      { name: 'Timber yard', cost: { crowns: 120, timber: 35, stone: 15 }, days: 12, jobs: 5, timber: 24, upkeep: 2 },
+    ],
+  },
+  quarry: {
+    name: 'Quarry', on: ['grass', 'hill'], near: 'rock',
+    blurb: 'Cuts stone from the rock beside it, for the bigger upgrades. Slow in winter.',
+    levels: [
+      { name: 'Quarry', cost: { crowns: 30, timber: 10 }, days: 5, jobs: 3, stone: 6 },
+      { name: 'Deep quarry', cost: { crowns: 70, timber: 25 }, days: 9, jobs: 4, stone: 11, upkeep: 1 },
+      { name: 'Stoneworks', cost: { crowns: 150, timber: 50, stone: 20 }, days: 13, jobs: 5, stone: 17, upkeep: 2 },
+    ],
+  },
+  counting: {
+    name: 'Counting-house', on: ['grass', 'hill'],
+    blurb: 'Keeps the Reach\u2019s crowns. Tithe past what the chests hold is lost.',
+    levels: [
+      { name: 'Counting-house', cost: { crowns: 40, timber: 30 }, days: 6, jobs: 1, chest: 800, upkeep: 1 },
+      { name: 'Treasury', cost: { crowns: 90, timber: 40, stone: 20 }, days: 10, jobs: 2, chest: 2000, upkeep: 1 },
+      { name: 'Strongroom', cost: { crowns: 200, timber: 60, stone: 60 }, days: 14, jobs: 2, chest: 5000, upkeep: 2 },
+    ],
+  },
+  market: {
+    name: 'Market', on: ['grass'], unique: true,
+    blurb: 'Traders bring more tithe and gladder folk. One market serves the whole Reach.',
+    levels: [
+      { name: 'Market', cost: { crowns: 60, timber: 40 }, days: 7, jobs: 2, trade: 0.2, mood: 3, upkeep: 1 },
+      { name: 'Market hall', cost: { crowns: 120, timber: 60, stone: 20 }, days: 11, jobs: 3, trade: 0.4, mood: 5, upkeep: 2 },
+      { name: 'Great market', cost: { crowns: 240, timber: 90, stone: 50 }, days: 15, jobs: 4, trade: 0.6, mood: 7, upkeep: 3 },
+    ],
+  },
+  // Quarters: one of each, each settled by a hero. Names and bonuses are drafts.
+  forge: {
+    name: 'Forge-yard', on: ['grass', 'hill'], unique: true, quarter: true, hero: 'erwin',
+    blurb: 'Erwin\u2019s smiths make tools for the whole Reach. Fields, woodcutters and quarries all bring in more.',
+    levels: [
+      { name: 'Forge-yard', cost: { crowns: 80, timber: 40, stone: 20 }, days: 8, jobs: 3, tools: 0.1, upkeep: 1 },
+      { name: 'Smithy row', cost: { crowns: 140, timber: 60, stone: 40 }, days: 11, jobs: 4, tools: 0.15, upkeep: 2 },
+      { name: 'Great forge', cost: { crowns: 260, timber: 90, stone: 80 }, days: 15, jobs: 5, tools: 0.25, upkeep: 3 },
+    ],
+  },
+  dock: {
+    name: 'Saltmere dock', on: ['grass', 'hill'], near: 'water', unique: true, quarter: true, hero: 'pike',
+    blurb: 'Pike and Galley trade up and down the water. Crowns come in each Restday, fewer in winter.',
+    levels: [
+      { name: 'Saltmere dock', cost: { crowns: 90, timber: 60 }, days: 8, jobs: 3, sea: 7, upkeep: 1 },
+      { name: 'Quay', cost: { crowns: 150, timber: 80, stone: 30 }, days: 11, jobs: 4, sea: 14, upkeep: 2 },
+      { name: 'Harbour', cost: { crowns: 280, timber: 110, stone: 70 }, days: 15, jobs: 5, sea: 24, upkeep: 3 },
+    ],
+  },
+  roofs: {
+    name: 'Rooftops', on: ['grass', 'hill'], unique: true, quarter: true, hero: 'fox',
+    blurb: 'The Fox\u2019s scouts keep watch from the roofs. The Reach can stretch further.',
+    levels: [
+      { name: 'Rooftops', cost: { crowns: 70, timber: 40, stone: 10 }, days: 7, jobs: 2, watch: 1, upkeep: 1 },
+      { name: 'High rooftops', cost: { crowns: 130, timber: 60, stone: 30 }, days: 10, jobs: 3, watch: 1.5, upkeep: 2 },
+      { name: 'Watch-roofs', cost: { crowns: 240, timber: 80, stone: 60 }, days: 14, jobs: 4, watch: 2, upkeep: 2 },
+    ],
+  },
+  hall: {
+    name: 'Minstrels\u2019 hall', on: ['grass', 'hill'], unique: true, quarter: true, hero: 'simonus',
+    blurb: 'Simonus sings most nights. Folk are gladder, and word of the Reach brings settlers faster.',
+    levels: [
+      { name: 'Minstrels\u2019 hall', cost: { crowns: 80, timber: 50, stone: 10 }, days: 8, jobs: 2, song: 5, upkeep: 1 },
+      { name: 'Great hall', cost: { crowns: 140, timber: 70, stone: 30 }, days: 11, jobs: 3, song: 8, upkeep: 2 },
+      { name: 'Hall of songs', cost: { crowns: 250, timber: 90, stone: 60 }, days: 15, jobs: 4, song: 12, upkeep: 2 },
+    ],
+  },
+};
+export const BUILD_ORDER = ['field', 'cottage', 'granary', 'woodcut', 'quarry', 'counting', 'market'];
+export const QUARTER_ORDER = ['forge', 'dock', 'roofs', 'hall'];
+// What each quarter asks before it can be settled. All drafts.
+export const QUARTER_NEEDS = { forge: { people: 20, has: ['woodcut', 'quarry'] }, dock: { people: 20, has: [] }, roofs: { people: 30, has: [] }, hall: { people: 25, has: ['market'] } };
+
+// The heroes who come to settle a quarter. The heroes are canon; their lines here are drafts.
+export const HEROES = {
+  erwin: {
+    name: 'Erwin', role: 'Smith of the forge-yard', quarter: 'forge',
+    arrive: 'A Reach needs good iron before it needs anything else. Bring me timber and stone, and I\u2019ll give you tools that outlast us both.',
+    up: ['More hands at the bellows. Your woodcutters will feel the difference by Restday.', 'Now the forge burns properly. Keep the coal coming and I\u2019ll keep the Reach in steel.'],
+    say: ['Steel remembers how it was made. Make it with care.', 'Winter is for mending. Bring me every broken tool in the Reach.', 'A good hammer is worth three bad ones. I\u2019ve made sure yours are good.'],
+  },
+  pike: {
+    name: 'Pike', role: 'Trader at Saltmere dock, with Galley', quarter: 'dock',
+    arrive: 'The Wren\u2019s tied up and Galley\u2019s already haggling. Give us a season and there\u2019ll be crowns in your chest.',
+    up: ['Bigger quay, bigger ships. Galley says I\u2019m to stop promising things. I\u2019ve ignored Galley for years.', 'Every captain on the water knows the Reach now. Some of them even trust me.'],
+    say: ['Papers are only ink and confidence. I have plenty of both.', 'Galley counts the crowns. I count on Galley.', 'Trade is thin in the cold months. It always comes back with the thaw.'],
+  },
+  fox: {
+    name: 'The Fox', role: 'Watcher on the rooftops', quarter: 'roofs',
+    arrive: 'You won\u2019t see me often. That\u2019s rather the point. But I\u2019ll see everything that comes over your hills.',
+    up: ['More eyes on the rooftops. Nothing crosses the Reach now without my hearing of it.', 'The whole Reach is my lookout now. Sleep well, Charter-holder.'],
+    say: ['A locked door is only a question. I\u2019ve yet to meet one I couldn\u2019t answer.', 'The hills are quiet tonight. I don\u2019t trust quiet.', 'Your folk sleep better than they know. I\u2019d like to keep it that way.'],
+  },
+  simonus: {
+    name: 'Simonus', role: 'Minstrel of the hall', quarter: 'hall',
+    arrive: 'A hall with a hearth, and folk who want a song. I can\u2019t remember when I last asked for more than that.',
+    up: ['The hall is fuller every night. Olen writes down every verse, though I can\u2019t think why.', 'They tell me the old songs bring things back to them. I only know I love to sing them.'],
+    say: ['Every face here has a story. I\u2019d like to hear them all.', 'Olen says I sang the same song twice last night. I don\u2019t remember. It must have been a good one.', 'A song in winter is worth a cartload of firewood. Nearly.'],
+  },
+};
+export const HERO_ORDER = ['erwin', 'pike', 'fox', 'simonus'];
+export const KEEP_CHEST = 400;
+// A feast at the keep: crowns and grain for each soul, gladder folk for four weeks, once a season.
+export const FEAST = { crownsEach: 3, grainEach: 1, mood: 16, weeks: 4 };
+
+// A small, seeded random number source so a map can be made again from its seed.
+export function rng(seed) {
+  let s = (seed >>> 0) || 1;
+  return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
+}
+const hash2 = (x, y, seed) => {
+  let h = (x * 374761393 + y * 668265263 + seed * 982451653) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+};
+// Smooth value noise in 0..1.
+function noise(x, y, seed) {
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+  const s = (t) => t * t * (3 - 2 * t);
+  const a = hash2(xi, yi, seed), b = hash2(xi + 1, yi, seed), c = hash2(xi, yi + 1, seed), d = hash2(xi + 1, yi + 1, seed);
+  const u = s(xf), v = s(yf);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+const fbm = (x, y, seed) => (noise(x, y, seed) * 0.6 + noise(x * 2.1, y * 2.1, seed + 7) * 0.3 + noise(x * 4.3, y * 4.3, seed + 13) * 0.1);
+
+// Terrain: grass, forest, hill, water, rock. The keep sits a little west of the middle on open grass,
+// with forest and hills within reach, and a river running roughly north to south in the east.
+export function makeMap(seed) {
+  const t = [];
+  const keep = { x: Math.floor(MAP_W * 0.38), y: Math.floor(MAP_H * 0.45) };
+  const riverX = MAP_W * 0.72 + (hash2(1, 2, seed) - 0.5) * 4;
+  for (let y = 0; y < MAP_H; y++) {
+    for (let x = 0; x < MAP_W; x++) {
+      const e = fbm(x / 7, y / 7, seed); // height
+      const f = fbm(x / 5 + 40, y / 5 + 40, seed + 3); // forest
+      const r = riverX + Math.sin(y / 3.1 + seed) * 2.2;
+      let k = 'grass';
+      if (Math.abs(x - r) < 0.9) k = 'water';
+      else if (e > 0.68) k = 'rock';
+      else if (e > 0.58) k = 'hill';
+      else if (f > 0.56) k = 'forest';
+      else if (e < 0.24) k = 'water';
+      t.push(k);
+    }
+  }
+  // Clear the keep's ground and a ring of grass round it, and make sure a forest edge is near.
+  const set = (x, y, k) => { if (x >= 0 && y >= 0 && x < MAP_W && y < MAP_H) t[y * MAP_W + x] = k; };
+  for (let dy = -2; dy <= 3; dy++) for (let dx = -2; dx <= 3; dx++) set(keep.x + dx, keep.y + dy, 'grass');
+  let woods = 0;
+  for (let dy = -6; dy <= 6; dy++) for (let dx = -6; dx <= 6; dx++) {
+    const x = keep.x + dx, y = keep.y + dy;
+    if (x >= 0 && y >= 0 && x < MAP_W && y < MAP_H && t[y * MAP_W + x] === 'forest') woods++;
+  }
+  if (woods < 8) {
+    for (let dy = -1; dy <= 2; dy++) for (let dx = 0; dx <= 2; dx++) set(keep.x - 6 + dx, keep.y - 3 + dy, 'forest');
+  }
+  // Bridges: one ford of grass across the river near the keep's row, so the east can be reached later.
+  for (let x = 0; x < MAP_W; x++) if (t[keep.y * MAP_W + x] === 'water' && x > keep.x + 4) t[keep.y * MAP_W + x] = 'ford';
+  return { tiles: t, keep };
+}
+
+export const tileAt = (S, x, y) => (x < 0 || y < 0 || x >= MAP_W || y >= MAP_H ? null : S.tiles[y * MAP_W + x]);
+
+export function newGame({ seed = 1 + Math.floor(Math.random() * 1e6) } = {}) {
+  const { tiles, keep } = makeMap(seed);
+  const S = {
+    v: 1, version: VERSION, seed, tiles,
+    year: 1, day: 0, // day 0..DAYS_PER_YEAR-1 of the game year
+    dayFrac: 0,
+    crowns: 160, timber: 70, grain: 430, stone: 0, feastWeeks: 0, feastSeason: -1,
+    heroes: {}, arrivals: [], heroSay: 0,
+    bands: [], foes: [], eyries: [], wither: [], raidIn: 0, unitId: 1,
+    road: null, title: 0, scenes: [], life: freshLife(), won: false,
+    people: 12, mood: 60, tax: 'fair',
+    buildings: [], nextId: 1,
+    phase: 'play', // 'play' | 'yearEnd' | 'lost'
+    log: [], // recent happenings, newest last: { day, year, text, kind }
+    yearStart: null, // what the year began with, for the year's end card
+    starvedWeeks: 0,
+    totals: freshTotals(),
+    seen: {},
+  };
+  place(S, 'keep', keep.x, keep.y, 0, true);
+  setupThreats(S);
+  S.yearStart = yearMark(S);
+  return S;
+}
+
+const yearMark = (S) => ({ people: S.people, grain: Math.round(S.grain), crowns: Math.round(S.crowns), timber: Math.round(S.timber), stone: Math.round(S.stone || 0), built: S.buildings.length });
+export const freshTotals = () => ({ harvest: 0, timber: 0, stone: 0, taxes: 0, arrived: 0, left: 0, spoiled: 0, eaten: 0, upkeep: 0, unpaid: 0, spent: 0, overflow: 0, feasts: 0, sea: 0, raids: 0, turned: 0, stolen: 0, brought: 0, fell: 0, eyries: 0, wither: 0 });
+
+function place(S, kind, x, y, level, done) {
+  const b = { id: S.nextId++, kind, x, y, level, cond: 100, work: done ? 0 : BUILDINGS[kind].levels[level].days, workTotal: done ? 0 : BUILDINGS[kind].levels[level].days };
+  S.buildings.push(b);
+  return b;
+}
+
+export const sizeOf = (kind) => BUILDINGS[kind].size || 1;
+export function buildingAt(S, x, y) {
+  for (const b of S.buildings) {
+    const n = sizeOf(b.kind);
+    if (x >= b.x && x < b.x + n && y >= b.y && y < b.y + n) return b;
+  }
+  return null;
+}
+export const keepOf = (S) => S.buildings.find((b) => b.kind === 'keep');
+export const monthOf = (S) => Math.floor(S.day / DAYS_PER_MONTH);
+export const dayOfMonth = (S) => (S.day % DAYS_PER_MONTH) + 1;
+export const seasonOf = (S) => SEASONS[monthOf(S)];
+export const isRestday = (d) => (d % 7) === 6;
+export const dateText = (S) => `${MONTHS[monthOf(S)]}, day ${dayOfMonth(S)}`;
+
+// The border of the Reach: tiles you may build on. It grows with your people.
+export const reachRadius = (S) => Math.min(13, 5.5 + Math.floor(S.people / 10) * 0.75) + bonus(S, 'watch');
+export function inReach(S, x, y) {
+  const k = keepOf(S);
+  const cx = k.x + 0.5, cy = k.y + 0.5;
+  return Math.hypot(x - cx, y - cy) <= reachRadius(S);
+}
+
+const ready = (b) => b.work <= 0;
+const lvl = (b) => BUILDINGS[b.kind].levels[b.level];
+// A building under work at level n>0 keeps doing its old level's job until the work is done.
+const working = (b) => (ready(b) ? lvl(b) : b.level > 0 ? BUILDINGS[b.kind].levels[b.level - 1] : null);
+
+export function beds(S) { let n = 0; for (const b of S.buildings) { const l = working(b); if (l && l.beds) n += l.beds; } return n; }
+export function store(S) { let n = 0; for (const b of S.buildings) { const l = working(b); if (l && l.store) n += l.store; } return n; }
+export function chest(S) { let n = KEEP_CHEST; for (const b of S.buildings) { const l = working(b); if (l && l.chest) n += l.chest; } return n; }
+// Worn buildings work at half; in disrepair, not at all.
+// The best working level of a quarter's bonus (each quarter is unique), lessened when it is worn.
+export function bonus(S, key) {
+  let v = 0;
+  for (const b of S.buildings) { const l = working(b); if (l && l[key]) v = Math.max(v, l[key] * fitness(b)); }
+  return v;
+}
+export const tools = (S) => 1 + bonus(S, 'tools');
+export const seaTrade = (S) => Math.round(bonus(S, 'sea') * (WINTER_MONTHS.includes(monthOf(S)) ? 0.5 : 1));
+// Why a quarter can't be settled yet, beyond the usual reasons, or ''.
+export function quarterNeeds(S, kind) {
+  const n = QUARTER_NEEDS[kind];
+  if (!n) return '';
+  for (const h of n.has) if (!S.buildings.some((b) => b.kind === h && (b.work <= 0 || b.level > 0))) return `Needs a ${BUILDINGS[h].name.toLowerCase()} first.`;
+  if (S.people < n.people) return `Needs ${n.people} folk in the Reach.`;
+  return '';
+}
+export const fitness = (b) => (b.cond >= 50 ? 1 : b.cond > 0 ? 0.5 : 0);
+export function trade(S) { let t = 0, m = 0; for (const b of S.buildings) { const l = working(b); if (l && l.trade) { t = Math.max(t, l.trade * fitness(b)); m = Math.max(m, l.mood * fitness(b)); } } return { trade: t, mood: m }; }
+export function upkeepDue(S) { let n = 0; for (const b of S.buildings) { const l = working(b); if (l && l.upkeep) n += l.upkeep; } return n; }
+export function jobs(S) { let n = 0; for (const b of S.buildings) { const l = working(b); if (l && l.jobs) n += l.jobs; } return n; }
+// Everyone works the buildings evenly when there are more jobs than folk.
+export const bandMen = (S) => (S.bands || []).reduce((n, b) => n + b.men, 0);
+export const workers = (S) => Math.max(0, S.people - bandMen(S));
+export const staffing = (S) => { const j = jobs(S); return j === 0 ? 1 : Math.min(1, workers(S) / j); };
+export const idle = (S) => Math.max(0, workers(S) - jobs(S));
+
+export function nearKind(S, x, y, kind, r = 1) {
+  for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if ((dx || dy) && tileAt(S, x + dx, y + dy) === kind) return true;
+  return false;
+}
+
+// Why a kind can't go on a tile, or '' if it can.
+export function whyNot(S, kind, x, y) {
+  const def = BUILDINGS[kind];
+  const t = tileAt(S, x, y);
+  if (!t) return 'Off the map.';
+  if (buildingAt(S, x, y)) return 'Something stands here already.';
+  if (!inReach(S, x, y)) return 'Outside the Reach. It grows as more folk settle.';
+  if (!def.on.includes(t)) return kind === 'field' ? 'Fields need open grass.' : `Can't build on ${TERRAIN[t].name.toLowerCase()}.`;
+  if (def.unique && S.buildings.some((b) => b.kind === kind)) return def.quarter ? `${HEROES[def.hero].name} has settled already.` : `The Reach already has a ${def.name.toLowerCase()}.`;
+  if (def.quarter) { const q = quarterNeeds(S, kind); if (q) return q; }
+  if (def.near && !nearKind(S, x, y, def.near, 1)) return def.near === 'rock' ? 'Needs rock beside it.' : def.near === 'water' ? 'Needs water beside it.' : 'Needs forest beside it.';
+  return '';
+}
+export function canAfford(S, cost) { return S.crowns >= cost.crowns && S.timber >= cost.timber && (S.stone || 0) >= (cost.stone || 0); }
+function pay(S, c) { S.crowns -= c.crowns; S.timber -= c.timber; S.stone -= c.stone || 0; S.totals.spent += c.crowns; }
+
+export function build(S, kind, x, y) {
+  if (S.phase !== 'play') return null;
+  const why = whyNot(S, kind, x, y);
+  const cost = BUILDINGS[kind].levels[0].cost;
+  if (why || !canAfford(S, cost)) return null;
+  pay(S, cost);
+  return place(S, kind, x, y, 0, false);
+}
+
+export function upgradeCost(b) { const L = BUILDINGS[b.kind].levels[b.level + 1]; return L ? L.cost : null; }
+export function upgrade(S, b) {
+  if (S.phase !== 'play' || !ready(b)) return false;
+  const c = upgradeCost(b);
+  if (!c || !canAfford(S, c)) return false;
+  pay(S, c);
+  b.level++;
+  b.work = b.workTotal = BUILDINGS[b.kind].levels[b.level].days;
+  return true;
+}
+
+// Demolishing gives back a quarter of what the building's levels cost.
+export function refundOf(b) {
+  const L = BUILDINGS[b.kind].levels;
+  let c = 0, t = 0, st = 0;
+  for (let i = 0; i <= b.level; i++) { if (L[i].cost) { c += L[i].cost.crowns; t += L[i].cost.timber; st += L[i].cost.stone || 0; } }
+  return { crowns: Math.floor(c / 4), timber: Math.floor(t / 4), stone: Math.floor(st / 4) };
+}
+export function demolish(S, b) {
+  if (b.kind === 'keep' || S.phase !== 'play') return false;
+  const r = refundOf(b);
+  S.crowns += r.crowns; S.timber += r.timber; S.stone += r.stone;
+  S.buildings = S.buildings.filter((o) => o !== b);
+  if (BUILDINGS[b.kind].quarter && S.heroes[BUILDINGS[b.kind].hero]) { const h = BUILDINGS[b.kind].hero; delete S.heroes[h]; note(S, `${HEROES[h].name} has left the Reach.`, 'bad', 'sad'); }
+  clampCrowns(S);
+  // Folk who lose their beds move on.
+  const over = S.people - beds(S);
+  if (over > 0) { S.people -= over; S.totals.left += over; note(S, `${over} folk lost their beds and moved on.`, 'bad', 'sad'); }
+  clampGrain(S);
+  return true;
+}
+
+export const TERRAIN = {
+  grass: { name: 'Open grass', blurb: 'Good for fields, cottages and stores.' },
+  forest: { name: 'Forest', blurb: "A woodcutters' camp beside it brings in timber." },
+  hill: { name: 'Hills', blurb: 'No good for fields, but cottages and stores stand well.' },
+  water: { name: 'Water', blurb: 'Nothing is built on water.' },
+  rock: { name: 'Rock', blurb: 'Bare stone. Later, quarries and mines.' },
+  ford: { name: 'Ford', blurb: 'A shallow crossing over the river.' },
+};
+
+// sfx names a sound for the game to play with the line; voice names a voiced line (voice/<key>.mp3).
+function note(S, text, kind = 'info', sfx = null, voice = null) {
+  const e = { year: S.year, day: S.day, text, kind };
+  if (sfx) e.sfx = sfx;
+  if (voice) e.voice = voice;
+  S.log.push(e);
+  if (S.log.length > 40) S.log.splice(0, S.log.length - 40);
+}
+
+export function clampCrowns(S) {
+  const cap = chest(S);
+  if (S.crowns > cap) { const lost = Math.round(S.crowns - cap); S.crowns = cap; S.totals.overflow += lost; return lost; }
+  return 0;
+}
+export function payUpkeep(S) {
+  const due = S.buildings.filter((b) => { const l = working(b); return l && l.upkeep; });
+  // The cheapest are paid first, so a short chest lets the grandest buildings wear.
+  due.sort((a, b) => working(a).upkeep - working(b).upkeep);
+  let worn = 0;
+  for (const b of due) {
+    const u = working(b).upkeep;
+    if (S.crowns >= u) { S.crowns -= u; S.totals.upkeep += u; b.cond = Math.min(100, b.cond + 10); }
+    else { const was = b.cond; b.cond = Math.max(0, b.cond - 15); S.totals.unpaid += u; if (b.cond < was) worn++; if (was >= 50 && b.cond < 50) note(S, `The ${working(b).name.toLowerCase()} is wearing for want of upkeep and works at half.`, 'bad'); if (was > 0 && b.cond === 0) note(S, `The ${working(b).name.toLowerCase()} has fallen into disrepair.`, 'bad', 'creak'); }
+  }
+  for (const b of S.buildings) if (!working(b) || !working(b).upkeep) b.cond = Math.min(100, (b.cond ?? 100) + 10);
+  if (worn && !S.seen.unpaid) { S.seen.unpaid = true; note(S, `The chest could not pay this week's upkeep. ${worn} buildings began to wear.`, 'warn', 'sad'); }
+}
+// A feast at the keep. Gives a reason it can't be held, or ''.
+export function feastCost(S) { return { crowns: Math.ceil(S.people * FEAST.crownsEach), grain: Math.ceil(S.people * FEAST.grainEach) }; }
+const seasonIndex = (S) => (S.year - 1) * 4 + Math.floor(monthOf(S) / 3);
+export function feastWhyNot(S) {
+  if (S.phase !== 'play') return 'Not now.';
+  if (S.feastSeason === seasonIndex(S)) return 'One feast a season. The next can be held next season.';
+  const c = feastCost(S);
+  if (S.crowns < c.crowns) return `Needs ${c.crowns - Math.floor(S.crowns)} more crowns.`;
+  if (S.grain < c.grain) return `Needs ${c.grain - Math.floor(S.grain)} more grain.`;
+  return '';
+}
+export function feast(S) {
+  if (feastWhyNot(S)) return false;
+  const c = feastCost(S);
+  S.crowns -= c.crowns; S.grain -= c.grain; S.totals.spent += c.crowns; S.totals.feasts++; S.life.feasts++;
+  S.feastSeason = seasonIndex(S); S.feastWeeks = FEAST.weeks;
+  S.mood = Math.min(100, S.mood + FEAST.mood);
+  note(S, 'A feast at the keep. The whole Reach is merry for a month.', 'good', 'feast');
+  return true;
+}
+function clampGrain(S) {
+  const cap = store(S);
+  if (S.grain > cap) {
+    const lost = Math.round(S.grain - cap);
+    S.grain = cap;
+    if (lost > 0) { S.totals.spoiled += lost; return lost; }
+  }
+  return 0;
+}
+
+// What folk want, 0..100, before it is eased toward.
+export function moodTarget(S) {
+  const weeks = S.grain / Math.max(1, S.people * eatRate(S));
+  let m = 52 + TAX[S.tax].mood;
+  if (weeks >= 10) m += 14; else if (weeks >= 5) m += 6; else if (weeks < 2) m -= 22; else if (weeks < 4) m -= 10;
+  const free = beds(S) - S.people;
+  if (free >= 4) m += 4;
+  if (S.starvedWeeks > 0) m -= 25;
+  if (S.feastWeeks > 0) m += 10;
+  m += trade(S).mood + bonus(S, 'song');
+  // Grey-eyed wanderers inside the Reach unsettle folk, and so does the Wither on their doorsteps.
+  if ((S.foes || []).some((f) => f.kind === 'processed' && inReach(S, Math.round(f.x), Math.round(f.y)))) m -= 8;
+  const grey = S.buildings.filter((b) => withered(S, b.x, b.y)).length;
+  if (grey) m -= Math.min(10, grey * 2);
+  const worn = S.buildings.filter((b) => b.cond < 50).length;
+  if (worn) m -= Math.min(10, worn * 2);
+  const idleShare = S.people ? idle(S) / S.people : 0;
+  if (idleShare > 0.45) m -= 6;
+  return Math.max(0, Math.min(100, m));
+}
+// Whole weeks until the next full harvest begins (0 during the harvest).
+export function weeksToHarvest(S) {
+  const m = monthOf(S);
+  if (HARVEST_MONTHS.includes(m)) return 0;
+  const start = HARVEST_MONTHS[0] * DAYS_PER_MONTH;
+  const d = S.day < start ? start - S.day : DAYS_PER_YEAR - S.day + start;
+  return Math.ceil(d / 7);
+}
+// Whole weeks the stores feed everyone at this month's rate, counting nothing coming in.
+export const weeksOfFood = (S) => (S.people ? Math.floor(S.grain / (S.people * eatRate(S))) : 99);
+// Looks ahead week by week, with today's fields and stores, to see whether the grain feeds
+// a number of folk until the early crops of next Longlight. Used for settlers and for the forecast.
+export function foodLasts(S, people = S.people) {
+  const st = Math.min(1, Math.max(0, people - bandMen(S)) / Math.max(1, jobs(S)));
+  let perWeek = 0;
+  for (const b of S.buildings) if (b.kind === 'field' && !withered(S, b.x, b.y)) { const l = working(b); if (l) perWeek += l.grain * st * fitness(b) * tools(S); }
+  const cap = store(S);
+  let g = S.grain;
+  const longlight = EARLY_MONTHS[0] * DAYS_PER_MONTH;
+  let d = S.day, weeks = 0, crossed = false;
+  // Walk Restday by Restday until next year's Longlight (or this year's, early in the year).
+  const end = S.day < longlight ? longlight : DAYS_PER_YEAR + longlight;
+  for (d = S.day + ((6 - (S.day % 7) + 7) % 7); d < end; d += 7) {
+    const m = Math.floor((d % DAYS_PER_YEAR) / DAYS_PER_MONTH);
+    const share = HARVEST_MONTHS.includes(m) ? 1 : EARLY_MONTHS.includes(m) ? EARLY_SHARE : 0;
+    g = Math.min(cap, g + perWeek * share);
+    g -= people * (WINTER_MONTHS.includes(m) ? 1.5 : 1);
+    if (g < 0) { crossed = true; break; }
+    weeks++;
+  }
+  return { enough: !crossed, weeks, dayOut: crossed ? d : null };
+}
+// Grain each person eats in a week; more in the cold months.
+export const eatRate = (S) => (WINTER_MONTHS.includes(monthOf(S)) ? 1.5 : 1);
+
+// One week's reckoning, on each Restday.
+function restday(S) {
+  const m = monthOf(S);
+  const st = staffing(S);
+  const winter = WINTER_MONTHS.includes(m);
+  // Harvest, and the early crops before it.
+  const share = HARVEST_MONTHS.includes(m) ? 1 : EARLY_MONTHS.includes(m) ? EARLY_SHARE : 0;
+  if (share) {
+    let g = 0;
+    for (const b of S.buildings) if (b.kind === 'field' && !withered(S, b.x, b.y)) { const l = working(b); if (l) g += l.grain * st * share * fitness(b) * tools(S); }
+    g = Math.round(g);
+    if (g > 0) { S.grain += g; S.totals.harvest += g; if (share === 1) note(S, `Harvest: ${g} grain gathered.`, 'good', 'harvest'); }
+  }
+  // Timber.
+  let w = 0;
+  for (const b of S.buildings) if (b.kind === 'woodcut' && liveForest(S, b.x, b.y)) { const l = working(b); if (l) w += l.timber * st * (winter ? 0.5 : 1) * fitness(b) * tools(S); }
+  w = Math.round(w);
+  S.timber += w; S.totals.timber += w;
+  // Stone.
+  let sn = 0;
+  for (const b of S.buildings) if (b.kind === 'quarry') { const l = working(b); if (l) sn += l.stone * st * (winter ? 0.5 : 1) * fitness(b) * tools(S); }
+  sn = Math.round(sn);
+  S.stone += sn; S.totals.stone += sn;
+  // Taxes, more with a market, into a chest that holds only so much.
+  const tx = Math.round(S.people * TAX[S.tax].perHead * (0.6 + S.mood / 250) * (1 + trade(S).trade));
+  S.crowns += tx; S.totals.taxes += tx;
+  // Trade at the dock.
+  const sea = seaTrade(S);
+  if (sea > 0) { S.crowns += sea; S.totals.sea += sea; }
+  const over = clampCrowns(S);
+  if (over > 0 && !S.seen.chestFull) { S.seen.chestFull = true; note(S, `The keep's chest is full and ${over} crowns of tithe were turned away. A counting-house holds more.`, 'warn', 'coin'); }
+  // Upkeep: upgraded buildings cost crowns each week. Unpaid ones wear, and worn ones work at half.
+  payUpkeep(S);
+  // Eating.
+  const need = S.people * eatRate(S);
+  if (S.grain >= need) { S.grain -= need; S.totals.eaten += need; S.starvedWeeks = 0; }
+  else {
+    S.totals.eaten += S.grain; S.grain = 0; S.starvedWeeks++;
+    const gone = Math.max(1, Math.ceil(S.people * 0.15));
+    S.people -= gone; S.totals.left += gone;
+    note(S, `The stores are empty. ${gone} hungry folk left the Reach.`, 'bad', 'sad');
+  }
+  const spoiled = clampGrain(S);
+  if (spoiled > 0) note(S, `${spoiled} grain rotted with nowhere to keep it. A granary holds more.`, 'warn', 'creak');
+  if (S.feastWeeks > 0) S.feastWeeks--;
+  // Mood eases toward what folk want.
+  S.mood += (moodTarget(S) - S.mood) * 0.3;
+  // Folk leave when unhappy, arrive when there is room, food and goodwill.
+  if (S.mood < 25 && S.people > 0) {
+    const gone = Math.max(1, Math.round(S.people * 0.06));
+    S.people -= gone; S.totals.left += gone;
+    note(S, `${gone} unhappy folk packed up and left.`, 'bad', 'sad');
+  } else {
+    const room = beds(S) - S.people;
+    const fed = foodLasts(S, S.people + 2).enough;
+    if (room > 0 && fed && S.mood >= 40) {
+      let n = Math.ceil(1 + (S.mood - 40) / 15) + (bonus(S, 'song') > 0 ? 1 : 0);
+      if (m === 9 || m === 10) n = 0; // nobody travels in early and midwinter
+      else if (winter) n = Math.min(n, 1);
+      n = Math.min(n, room);
+      if (n > 0) { S.people += n; S.totals.arrived += n; note(S, n === 1 ? 'A settler arrived.' : `${n} settlers arrived.`, 'good', 'settlers'); }
+    } else if (room <= 0 && S.mood >= 55 && !S.seen.fullBeds) {
+      S.seen.fullBeds = true;
+      note(S, 'Settlers are asking for beds. Build a cottage.', 'warn');
+    }
+  }
+  trimBands(S);
+  if (S.people <= 0) { S.people = 0; S.phase = 'lost'; note(S, 'The last of your folk have gone.', 'bad', 'lost'); }
+  threatsWeekly(S);
+  checkTitles(S);
+  // A word from one of the heroes on the first Restday of each season, in turn.
+  if (m % 3 === 0 && S.day % DAYS_PER_MONTH < 7) heroWord(S);
+}
+function heroWord(S) {
+  const here = HERO_ORDER.filter((h) => S.heroes[h]);
+  if (!here.length) return;
+  const h = here[S.heroSay % here.length];
+  const lines = HEROES[h].say, li = Math.floor(S.heroSay / here.length) % lines.length;
+  note(S, `${HEROES[h].name}: \u201c${lines[li]}\u201d`, 'hero', null, `${h}-say-${li + 1}`);
+  S.log[S.log.length - 1].hero = h;
+  S.heroSay++;
+}
+// When a quarter's work is done, its hero arrives, or speaks of the upgrade.
+function quarterDone(S, b) {
+  const def = BUILDINGS[b.kind];
+  if (!def.quarter) return;
+  const h = def.hero;
+  if (b.level === 0) {
+    if (!S.heroes[h]) { S.heroes[h] = { year: S.year, day: S.day }; S.arrivals.push({ hero: h, line: 'arrive' }); note(S, `${HEROES[h].name} has come to the Reach.`, 'good', 'herocame'); }
+  } else { note(S, `${HEROES[h].name}: \u201c${HEROES[h].up[b.level - 1]}\u201d`, 'hero', null, `${h}-up-${b.level}`); S.log[S.log.length - 1].hero = h; }
+}
+
+function dayStep(S) {
+  // Work on buildings, slower in winter.
+  const winter = WINTER_MONTHS.includes(monthOf(S));
+  const crew = S.people > 0 ? Math.min(1, 0.35 + S.people / 30) : 0;
+  for (const b of S.buildings) {
+    if (b.work > 0) {
+      b.work -= (winter ? 0.5 : 1) * crew;
+      if (b.work <= 0) { b.work = 0; if (!BUILDINGS[b.kind].quarter) note(S, `${lvl(b).name} finished.`, 'info', 'built'); quarterDone(S, b); }
+    }
+  }
+  const mOld = monthOf(S);
+  unitsDaily(S);
+  if (S.phase !== 'play') return;
+  if (isRestday(S.day)) restday(S);
+  if (S.phase !== 'play') return;
+  S.day++;
+  if (S.day >= DAYS_PER_YEAR) { S.day = DAYS_PER_YEAR - 1; S.phase = 'yearEnd'; return; }
+  const m = monthOf(S);
+  if (m !== mOld) {
+    if (m === 5) note(S, 'Reaping: the fields come in each Restday this month and next.', 'info', 'season');
+    if (m === 9) note(S, 'Stillmarch: winter is here. Folk eat more and nobody travels.', 'warn', 'winter');
+  }
+}
+
+// Advance by real seconds at a speed. Returns how many days passed.
+export function tick(S, seconds, speed = 1) {
+  if (S.phase !== 'play') return 0;
+  S.dayFrac += (seconds * speed) / DAY_SECONDS;
+  let n = 0;
+  while (S.dayFrac >= 1 && S.phase === 'play' && n < 40) { S.dayFrac -= 1; dayStep(S); n++; }
+  if (S.phase !== 'play') S.dayFrac = 0;
+  return n;
+}
+export const stepDays = (S, n) => { for (let i = 0; i < n && S.phase === 'play'; i++) dayStep(S); };
+
+// The year's end: a verdict and the numbers, then the next year begins on the same land.
+export function yearSummary(S) {
+  const a = S.yearStart, z = yearMark(S);
+  const grew = z.people - a.people;
+  let verdict;
+  if (S.phase === 'lost') verdict = 'The Reach stands empty.';
+  else if (z.people >= a.people * 2.5) verdict = 'Word of the Reach has spread. Folk speak of it three Reaches away.';
+  else if (z.people >= a.people * 1.5) verdict = 'A good year. The Reach has taken root.';
+  else if (grew >= 0) verdict = 'A hard year, but the Reach held.';
+  else verdict = 'A lean year. Fewer hearths burn than at Seedfall.';
+  const t = S.totals;
+  let advice;
+  if (t.stolen > 60) advice = `Augers carried off ${t.stolen} grain. Muster a band at the keep and set it by your granaries.`;
+  else if (t.spoiled > 50) advice = `${t.spoiled} grain rotted for want of room. Another granary would have kept it.`;
+  else if (t.unpaid > 0) advice = 'Upkeep went unpaid and buildings wore. Keep crowns in hand before you upgrade.';
+  else if (t.overflow > 50) advice = `${t.overflow} crowns of tithe were turned away at a full chest. A counting-house holds more.`;
+  else if (t.left > Math.max(4, t.arrived / 2)) advice = 'Many folk left. Watch the forecast and stock the stores before winter.';
+  else if (S.people >= 20 && !S.buildings.some((b) => BUILDINGS[b.kind].quarter)) advice = 'With 20 folk you can settle a quarter. Tap open ground and choose Quarters to bring a hero to the Reach.';
+  else if (!S.buildings.some((b) => b.kind === 'quarry')) advice = 'A quarry by the rocks gives stone for the bigger upgrades.';
+  else if (!S.buildings.some((b) => b.kind === 'field' && b.level > 0)) advice = 'Fields upgraded to farms bring in nearly twice the grain.';
+  else advice = 'A feast in the hard months keeps folk glad when the stores run low.';
+  return { year: S.year, verdict, advice, start: a, end: z, totals: { ...t } };
+}
+export function nextYear(S) {
+  if (S.phase !== 'yearEnd') return false;
+  S.year++; S.day = 0; S.dayFrac = 0; S.phase = 'play';
+  S.totals = freshTotals();
+  S.yearStart = yearMark(S);
+  note(S, `Seedfall of year ${S.year}. Time to plant.`, 'info', 'season');
+  return true;
+}
+
+// ---------- titles and the roads to victory (milestone 5; names, needs and lines are drafts) ----------
+export const freshLife = () => ({ turned: 0, eyries: 0, brought: 0, feasts: 0 });
+export const ROADS = {
+  steward: { name: 'The Steward\u2019s Road', short: 'Steward', goal: 'Grow the Reach until the crown names you Lord Protector of the East.', blurb: 'A Reach of farms, markets and full granaries. Bands only to keep the peace.' },
+  iron: { name: 'The Iron Road', short: 'Iron', goal: 'Break every Auger eyrie on the map.', blurb: 'Muster early and carry the fight to the eyries before they carry off your harvests.' },
+  warden: { name: 'The Warden\u2019s Road', short: 'Warden', goal: 'Both: become Lord Protector of the East and break every eyrie.', blurb: 'The long road. Grow the Reach and clear the hills of raiders.' },
+};
+export const ROAD_WON = {
+  steward: 'The crown has written your name beside the Reach in its own hand. Stay as long as you like, Lord Protector. The land is glad of you.',
+  iron: 'The hills are quiet. No wings over the granaries this harvest, or the next. The Reach will remember who made it so.',
+  warden: 'Both roads, walked to their ends. I have seen that done only once before, and I was much younger then.',
+};
+// Each title asks for folk, content folk, and one deed.
+export const TITLES = [
+  { name: 'Charter-holder' },
+  { name: 'Reeve', people: 25, mood: 50, deed: 'quarter', deedText: 'Settle a first quarter', reward: 100,
+    line: 'A Reeve, now. The crown\u2019s clerks will spell your name wrong for a year or two. Pay them no mind. The Reach knows it.' },
+  { name: 'Marcher', people: 45, mood: 55, deed: 'turned', deedText: 'Turn back a flock of Augers', reward: 160,
+    line: 'They call you Marcher because you hold a border. Hold it well, and one day there will be no need of the word.' },
+  { name: 'Lord of the Reach', people: 80, mood: 60, deed: 'quarters3', deedText: 'Settle three quarters', reward: 240,
+    line: 'Lord of the Reach. I have written that title in the margin of an old map, where the Reach was only a smudge of grey. I shall have to draw it again.' },
+  { name: 'Lord Protector of the East', people: 130, mood: 65, deed: 'eyrie', deedText: 'Break an Auger eyrie', reward: 400,
+    line: 'Lord Protector of the East. A falling star took this land from Wellon, and you have given it back. The Great Oak will hear of it tonight.' },
+];
+export function deedDone(S, deed) {
+  const q = S.buildings.filter((b) => BUILDINGS[b.kind].quarter && (b.work <= 0 || b.level > 0)).length;
+  if (deed === 'quarter') return q >= 1;
+  if (deed === 'quarters3') return q >= 3;
+  if (deed === 'turned') return S.life.turned >= 1;
+  if (deed === 'eyrie') return S.life.eyries >= 1;
+  return true;
+}
+// What the next title still asks for: [{ text, done }] or null at the top.
+export function nextTitleNeeds(S) {
+  const T = TITLES[S.title + 1];
+  if (!T) return null;
+  return [
+    { text: `${T.people} folk`, done: S.people >= T.people },
+    { text: `${T.mood}% content`, done: S.mood >= T.mood },
+    { text: T.deedText, done: deedDone(S, T.deed) },
+  ];
+}
+export const eyriesLeft = (S) => S.eyries.filter((e) => !e.cleared).length;
+export function roadWon(S) {
+  if (!S.road) return false;
+  const top = S.title >= TITLES.length - 1, clear = S.eyries.length > 0 && eyriesLeft(S) === 0;
+  return S.road === 'steward' ? top : S.road === 'iron' ? clear : top && clear;
+}
+export function chooseRoad(S, road) {
+  if (!ROADS[road] || S.road) return false;
+  S.road = road;
+  note(S, `You set out on ${ROADS[road].name.toLowerCase().replace('the ', 'the ')}.`, 'info');
+  return true;
+}
+function checkTitles(S) {
+  const T = TITLES[S.title + 1];
+  if (T && S.people >= T.people && S.mood >= T.mood && deedDone(S, T.deed)) {
+    S.title++;
+    S.crowns += T.reward; clampCrowns(S);
+    S.scenes.push({ kind: 'title', title: S.title });
+    note(S, `The crown names you ${T.name}. ${T.reward} crowns come with the charter.`, 'good', 'title');
+  }
+  if (!S.won && roadWon(S)) { S.won = true; S.scenes.push({ kind: 'won', road: S.road }); note(S, `${ROADS[S.road].name} is won.`, 'good', 'won'); }
+}
+
+// ---------- threats and bands (milestone 4; every number and name here is a draft) ----------
+// The Wither creeps in from the east. wither[y] is how many tiles deep it lies on row y.
+export function withered(S, x, y) { const d = S.wither && S.wither[y]; return d > 0 && x >= MAP_W - d; }
+export function liveForest(S, x, y) {
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && tileAt(S, x + dx, y + dy) === 'forest' && !withered(S, x + dx, y + dy)) return true;
+  return false;
+}
+export const witherDepth = (S) => (S.wither.length ? S.wither.reduce((a, b) => a + b, 0) / S.wither.length : 0);
+export const BAND = { men: 6, each: 1.6, cost: 50, days: 7, max: 3, speed: 1.6 };
+export const BAND_NAMES = ['The Oak Guard', 'The Cresswall Watch', 'The Reach Riders', 'The Ford Wardens', 'The Hill Spears'];
+export const FOES = {
+  augers: { name: 'Augers', each: 1, speed: 2, blurb: 'Raiders from a cliff eyrie, fast and in flocks. They carry off grain.' },
+  processed: { name: 'Grey wanderers', each: 0.6, speed: 0.7, blurb: 'The Processed: folk with black eyes, emptied by the Wither. They can be brought back.' },
+};
+export const EYRIE = { base: 24, perYear: 3, reward: 80 };
+function setupThreats(S) {
+  const r = rng(S.seed * 31 + 7);
+  const k = keepOf(S);
+  S.wither = [];
+  for (let y = 0; y < MAP_H; y++) S.wither.push(1 + noise(0.5, y * 0.35, S.seed + 91) * 1.5);
+  // Two eyries on rock or hills well outside the first border, away from the Wither's side.
+  const spots = [];
+  for (let y = 0; y < MAP_H; y++) for (let x = 0; x < MAP_W - 6; x++) {
+    const t = tileAt(S, x, y), d = Math.hypot(x - k.x, y - k.y);
+    if ((t === 'rock' || t === 'hill') && d >= 9 && d <= 14) spots.push([x, y]);
+  }
+  S.eyries = [];
+  for (let i = 0; i < 2 && spots.length; i++) {
+    let j = Math.floor(r() * spots.length);
+    // keep the two apart
+    for (let tries = 0; tries < 20 && S.eyries.some((e) => Math.hypot(e.x - spots[j][0], e.y - spots[j][1]) < 8); tries++) j = Math.floor(r() * spots.length);
+    const [x, y] = spots.splice(j, 1)[0];
+    S.eyries.push({ id: S.unitId++, x, y, cleared: false });
+  }
+  S.raidIn = 7 * 22; // the first flock comes at harvest in year one
+}
+// A flock or wanderers are seen once near the Reach, or from the start with The Fox on the rooftops.
+export const seenFoe = (S, f) => { if (bonus(S, 'watch') > 0) return true; const k = keepOf(S); return Math.hypot(f.x - k.x - 1, f.y - k.y - 1) <= reachRadius(S) + 4; };
+export const bandPower = (S, b) => b.men * BAND.each * (1 + 2 * bonus(S, 'tools')) * (0.4 + 0.6 * b.hp / 100);
+export const foePower = (f) => f.n * FOES[f.kind].each;
+export const eyriePower = (S) => EYRIE.base + EYRIE.perYear * (S.year - 1);
+export function musterWhyNot(S) {
+  if (S.phase !== 'play') return 'Not now.';
+  if (S.bands.length >= BAND.max) return `The Reach can keep ${BAND.max} bands.`;
+  if (S.people < 20) return 'Needs 20 folk in the Reach.';
+  if (bandMen(S) + BAND.men > S.people / 2) return 'Half the Reach must stay at work.';
+  if (S.crowns < BAND.cost) return `Needs ${BAND.cost} crowns.`;
+  return '';
+}
+export function muster(S) {
+  if (musterWhyNot(S)) return null;
+  const k = keepOf(S);
+  S.crowns -= BAND.cost; S.totals.spent += BAND.cost;
+  const used = new Set(S.bands.map((b) => b.name));
+  const name = BAND_NAMES.find((n) => !used.has(n)) || `Band ${S.unitId}`;
+  const b = { id: S.unitId++, name, men: BAND.men, hp: 100, x: k.x + 1, y: k.y + 2.2, tx: null, ty: null, ox: k.x + 1, oy: k.y + 2.2, train: BAND.days, goal: null };
+  S.bands.push(b);
+  note(S, `${name} begins training at the keep.`, 'info', 'muster');
+  return b;
+}
+// When folk leave, bands give up men so that at least half the Reach is left to work.
+function trimBands(S) {
+  while (S.bands.length && bandMen(S) > S.people / 2) {
+    const b = S.bands.reduce((a, c) => (c.men > a.men ? c : a));
+    b.men--;
+    if (b.men <= 0) { S.bands = S.bands.filter((o) => o !== b); note(S, `${b.name} has broken up. Its folk are needed at home.`, 'bad', 'sad'); }
+  }
+}
+export function disband(S, b) {
+  S.bands = S.bands.filter((o) => o !== b);
+  note(S, `${b.name} lays down its arms and goes back to work.`, 'info');
+}
+// Send a band to a tile. goal can name a foe or an eyrie to go after.
+export function sendBand(S, b, x, y, goal = null) {
+  if (!b || b.train > 0) return false;
+  b.tx = x; b.ty = y; b.goal = goal;
+  return true;
+}
+const step = (u, tx, ty, d) => {
+  const dx = tx - u.x, dy = ty - u.y, len = Math.hypot(dx, dy);
+  if (len <= d) { u.x = tx; u.y = ty; return true; }
+  u.x += dx / len * d; u.y += dy / len * d; return false;
+};
+function fight(S, b, f) {
+  const r = rng(S.seed + S.day * 13 + b.id * 7 + f.id)();
+  // every ready band close by joins the fight
+  const side = S.bands.filter((o) => o.train <= 0 && Math.hypot(o.x - f.x, o.y - f.y) < 1.6);
+  const bp = side.reduce((n, o) => n + bandPower(S, o), 0) * (0.85 + r * 0.3), fp = foePower(f);
+  for (const o of side) if (o !== b) o.hp = Math.max(10, o.hp - Math.round(30 * fp / bp));
+  const k = keepOf(S);
+  if (bp >= fp) {
+    b.hp = Math.max(10, b.hp - Math.round(45 * fp / bp));
+    const lost = fp / bp > 0.75 ? 1 : 0;
+    if (lost) { b.men -= lost; S.people -= lost; S.totals.fell += lost; }
+    if (f.kind === 'augers') {
+      S.totals.turned++; S.life.turned++;
+      note(S, `${b.name} drove off ${f.n} Augers${lost ? `. One of the band fell` : ''}.`, 'good', 'victory');
+    } else {
+      // Simonus's song brings the Processed back to themselves; without it they are led beyond the border.
+      if (bonus(S, 'song') > 0) {
+        let n = Math.max(0, Math.min(f.n, beds(S) - S.people));
+        while (n > 0 && !foodLasts(S, S.people + n).enough) n--;
+        S.people += n; S.totals.brought += n; S.totals.arrived += n; S.life.brought += n;
+        note(S, n ? `${b.name} brought ${f.n} grey wanderers to the hall. Simonus sang, and ${n} remembered themselves and stayed.` : `${b.name} brought the wanderers to the hall. Simonus sang and they remembered themselves, but with no beds or grain to spare they went on west.`, 'good', 'victory');
+      } else note(S, `${b.name} led ${f.n} grey wanderers gently out of the Reach. A minstrels\u2019 hall might have brought them back.`, 'info', 'victory');
+    }
+    S.foes = S.foes.filter((o) => o !== f);
+  } else {
+    b.hp = Math.max(5, b.hp - 50);
+    const lost = Math.min(b.men - 1, 2);
+    b.men -= lost; S.people -= lost; S.totals.fell += lost;
+    f.n = Math.max(1, Math.ceil(f.n * 0.6));
+    note(S, `${b.name} was beaten back by the ${FOES[f.kind].name.toLowerCase()}. ${lost} fell. The band is going home to the keep.`, 'bad', 'defeat');
+    b.tx = k.x + 1; b.ty = k.y + 2.2; b.goal = null;
+  }
+}
+function assault(S, b, e) {
+  const r = rng(S.seed + S.day * 17 + b.id * 5 + e.id)();
+  // every band at the eyrie joins in
+  const side = S.bands.filter((o) => o.train <= 0 && Math.hypot(o.x - e.x - 0.5, o.y - e.y - 1.1) < 1.6);
+  const bp = side.reduce((n, o) => n + bandPower(S, o), 0) * (0.85 + r * 0.3), ep = eyriePower(S);
+  const k = keepOf(S);
+  for (const o of side) if (o !== b) { o.hp = Math.max(10, o.hp - 30); o.tx = k.x + 1; o.ty = k.y + 2.2; o.goal = null; }
+  if (bp >= ep) {
+    e.cleared = true; S.totals.eyries++; S.life.eyries++;
+    b.hp = Math.max(10, b.hp - 40);
+    S.crowns += EYRIE.reward; clampCrowns(S);
+    note(S, `${side.length > 1 ? 'Your bands' : b.name} broke the Auger eyrie and brought back ${EYRIE.reward} crowns of what the flock had taken.`, 'good', 'eyrie');
+  } else {
+    b.hp = Math.max(5, b.hp - 55);
+    const lost = Math.min(b.men - 1, 3);
+    b.men -= lost; S.people -= lost; S.totals.fell += lost;
+    note(S, `The eyrie was too strong for ${b.name}. ${lost} fell. Better gear from a forge-yard, or two bands, might break it.`, 'bad', 'defeat');
+  }
+  b.tx = k.x + 1; b.ty = k.y + 2.2; b.goal = null;
+}
+// Everything that moves, each day: bands, flocks and wanderers. ox/oy keep yesterday's place for drawing.
+function unitsDaily(S) {
+  const k = keepOf(S);
+  const winter = WINTER_MONTHS.includes(monthOf(S));
+  for (const b of S.bands) {
+    b.ox = b.x; b.oy = b.y;
+    if (b.train > 0) { b.train = Math.max(0, b.train - 1); if (b.train === 0) note(S, `${b.name} is trained and ready. Tap the band to send it.`, 'good', 'horn'); continue; }
+    const home = Math.hypot(b.x - k.x - 1, b.y - k.y - 1) < 2.5;
+    b.hp = Math.min(100, b.hp + (home ? 12 : 3));
+    // at the keep, idle folk fill the band's empty places, one a day
+    if (home && b.men < BAND.men && bandMen(S) < S.people / 2 - 1) b.men++;
+    if (b.goal && b.goal.kind === 'foe') {
+      const f = S.foes.find((o) => o.id === b.goal.id);
+      if (!f) { b.goal = null; }
+      else if (f.kind === 'augers') { const t = S.buildings.find((o) => o.id === f.target) || k; b.tx = t.x + 0.5; b.ty = t.y + 1.2; }
+      else { b.tx = f.x; b.ty = f.y; }
+    }
+    if (b.tx != null) {
+      const there = step(b, b.tx, b.ty, BAND.speed * (winter ? 0.75 : 1));
+      if (there) {
+        if (b.goal && b.goal.kind === 'eyrie') { const e = S.eyries.find((o) => o.id === b.goal.id); if (e && !e.cleared) assault(S, b, e); }
+        if (b.tx != null && Math.hypot(b.x - b.tx, b.y - b.ty) < 0.01) { b.tx = null; b.ty = null; }
+      }
+    }
+  }
+  for (const f of S.foes) {
+    f.ox = f.x; f.oy = f.y;
+    const tgt = f.kind === 'augers' ? S.buildings.find((o) => o.id === f.target) || k : k;
+    const there = step(f, tgt.x + 0.5, tgt.y + 0.5, FOES[f.kind].speed);
+    if (!f.warned && seenFoe(S, f)) {
+      f.warned = true;
+      note(S, f.kind === 'augers' ? `Augers are in sight, heading for the ${BUILDINGS[tgt.kind].levels[tgt.level].name.toLowerCase()}.` : 'Grey wanderers are in sight, walking toward the keep.', 'warn', 'alarm');
+    }
+    if (there) f.arrived = true;
+  }
+  // meetings
+  for (const b of [...S.bands]) {
+    if (b.train > 0) continue;
+    for (const f of [...S.foes]) {
+      if (!S.foes.includes(f) || !S.bands.includes(b)) continue;
+      if (Math.hypot(b.x - f.x, b.y - f.y) < 1.2) fight(S, b, f);
+    }
+  }
+  // what got through
+  for (const f of [...S.foes]) {
+    if (!f.arrived) continue;
+    S.foes = S.foes.filter((o) => o !== f);
+    if (f.kind === 'augers') {
+      const take = Math.min(Math.round(S.grain), f.n * 10);
+      S.grain -= take; S.totals.stolen += take; S.totals.raids++;
+      const tgt = S.buildings.find((o) => o.id === f.target);
+      if (tgt && tgt.kind !== 'keep') tgt.cond = Math.max(0, tgt.cond - 25);
+      note(S, `Augers struck${tgt ? ` the ${BUILDINGS[tgt.kind].levels[tgt.level].name.toLowerCase()}` : ''} and carried off ${take} grain.`, 'bad', 'raid');
+    } else {
+      S.mood = Math.max(0, S.mood - 6);
+      note(S, 'The grey wanderers drifted through the Reach and out again. Folk are shaken.', 'bad', 'sad');
+    }
+  }
+}
+// Each Restday: the Wither moves, and new flocks and wanderers set out.
+function threatsWeekly(S) {
+  const m = monthOf(S);
+  const r = rng(S.seed * 7 + S.year * 1000 + S.day);
+  // The Wither: creeps in autumn and winter; Simonus's song pushes it back in spring and summer.
+  const song = bonus(S, 'song');
+  const before = witherDepth(S);
+  for (let y = 0; y < MAP_H; y++) {
+    let d = S.wither[y];
+    if (m >= 6) d += (0.07 + 0.025 * S.year) * (0.7 + 0.6 * noise(S.day * 0.1, y * 0.3, S.seed + 5));
+    else if (song > 0) d -= song / 12 * 0.22;
+    S.wither[y] = Math.max(0.5, Math.min(MAP_W * 0.45, d));
+  }
+  S.totals.wither += witherDepth(S) - before;
+  if (!S.seen.wither && S.buildings.some((b) => withered(S, b.x, b.y))) { S.seen.wither = true; note(S, 'The Wither has reached the Reach. Crops on grey ground fail. Simonus\u2019s song can push it back.', 'warn', 'wither'); }
+  // Auger flocks from any eyrie still standing.
+  const live = S.eyries.filter((e) => !e.cleared);
+  S.raidIn -= 7;
+  if (live.length && S.raidIn <= 0 && S.people >= 16 && m >= 4 && m <= 9) {
+    const e = live[Math.floor(r() * live.length)];
+    const targets = S.buildings.filter((b) => b.kind === 'granary' || b.kind === 'field' || b.kind === 'keep');
+    targets.sort((a, b) => Math.hypot(a.x - e.x, a.y - e.y) - Math.hypot(b.x - e.x, b.y - e.y));
+    const t = targets[Math.floor(r() * Math.min(3, targets.length))];
+    const n = 3 + 2 * S.year + Math.floor(r() * 3);
+    S.foes.push({ id: S.unitId++, kind: 'augers', n, x: e.x + 0.5, y: e.y + 0.5, ox: e.x + 0.5, oy: e.y + 0.5, target: t.id, from: e.id });
+    S.raidIn = 7 * Math.max(4, 8 - S.year) + Math.floor(r() * 2) * 7;
+    const eta = Math.ceil(Math.hypot(t.x - e.x, t.y - e.y) / FOES.augers.speed);
+    const fox = bonus(S, 'watch') > 0;
+    if (fox) { note(S, `The Fox: \u201c${n} Augers have left their eyrie. They\u2019re after the ${BUILDINGS[t.kind].levels[t.level].name.toLowerCase()}, about ${eta} days out.\u201d`, 'hero', 'alarm'); S.log[S.log.length - 1].hero = 'fox'; S.foes[S.foes.length - 1].warned = true; }
+    S.totals.flocks = (S.totals.flocks || 0) + 1;
+  }
+  // The Processed drift in from the east in the grey months, from year one's Ashfall.
+  if (m >= 6 && m <= 10 && r() < 0.12 + 0.03 * S.year && !S.foes.some((f) => f.kind === 'processed') && (S.totals.groups || 0) < 2 + S.year) {
+    S.totals.groups = (S.totals.groups || 0) + 1;
+    const y = Math.floor(r() * MAP_H);
+    const x = MAP_W - 1;
+    S.foes.push({ id: S.unitId++, kind: 'processed', n: 2 + Math.floor(r() * 3) + Math.floor(S.year / 2), x, y, ox: x, oy: y });
+  }
+}
+
+// Saving and loading. A broken or foreign save gives null, and the caller starts fresh.
+export function snapshot(S) { return JSON.stringify(S); }
+export function restore(text) {
+  try {
+    const S = JSON.parse(text);
+    if (!S || S.v !== 1 || !Array.isArray(S.tiles) || S.tiles.length !== MAP_W * MAP_H || !Array.isArray(S.buildings)) return null;
+    for (const b of S.buildings) {
+      if (!BUILDINGS[b.kind] || !BUILDINGS[b.kind].levels[b.level]) return null;
+      if (!Number.isFinite(b.x) || !Number.isFinite(b.y) || !Number.isFinite(b.work)) return null;
+    }
+    if (!keepOf(S) || !TAX[S.tax] || !Number.isFinite(S.day) || !Number.isFinite(S.people)) return null;
+    for (const k of ['crowns', 'timber', 'grain', 'mood']) if (!Number.isFinite(S[k])) return null;
+    if (!['play', 'yearEnd', 'lost'].includes(S.phase)) return null;
+    S.log ||= []; S.seen ||= {}; S.totals = { ...freshTotals(), ...(S.totals || {}) };
+    if (!Number.isFinite(S.stone)) S.stone = 0;
+    if (!Number.isFinite(S.feastWeeks)) S.feastWeeks = 0;
+    if (!Number.isFinite(S.feastSeason)) S.feastSeason = -1;
+    for (const b of S.buildings) if (!Number.isFinite(b.cond)) b.cond = 100;
+    if (!S.heroes || typeof S.heroes !== 'object') S.heroes = {};
+    for (const h of Object.keys(S.heroes)) if (!HEROES[h]) delete S.heroes[h];
+    S.arrivals = Array.isArray(S.arrivals) ? S.arrivals.filter((a) => a && HEROES[a.hero]) : [];
+    if (!Number.isFinite(S.heroSay)) S.heroSay = 0;
+    for (const k of ['bands', 'foes', 'eyries', 'wither']) if (!Array.isArray(S[k])) S[k] = [];
+    if (!Number.isFinite(S.raidIn)) S.raidIn = 0;
+    if (!Number.isFinite(S.unitId)) S.unitId = 1;
+    if (!S.eyries.length && !S.wither.length) setupThreats(S);
+    if (!ROADS[S.road]) S.road = null;
+    if (!Number.isInteger(S.title) || !TITLES[S.title]) S.title = 0;
+    S.scenes = Array.isArray(S.scenes) ? S.scenes.filter((x) => x && (x.kind === 'title' || x.kind === 'won')) : [];
+    S.life = { ...freshLife(), ...(S.life || {}) };
+    S.won = !!S.won;
+    S.bands = S.bands.filter((b) => Number.isFinite(b.x) && Number.isFinite(b.men));
+    S.foes = S.foes.filter((f) => Number.isFinite(f.x) && ['augers', 'processed'].includes(f.kind));
+    S.dayFrac = 0;
+    return S;
+  } catch { return null; }
+}
+
+// Save files, for moving a Reach to another device. The file is plain JSON with a header that says
+// which game and which file format it is, so another Wellon game's file is turned away politely.
+export const FILE_GAME = 'wellon-lost-reach';
+export const FILE_FORMAT = 1;
+export function exportFile(S, now = new Date()) {
+  const { logCount, ...state } = S; void logCount;
+  return JSON.stringify({ game: FILE_GAME, format: FILE_FORMAT, version: VERSION, savedAt: now.toISOString(),
+    summary: { year: S.year, date: dateText(S), people: S.people }, state });
+}
+export function fileName(S) {
+  return `lost-reach-year${S.year}-${MONTHS[monthOf(S)].toLowerCase()}-day${dayOfMonth(S)}.json`;
+}
+// Reads a save file. Gives { ok: true, state } or { ok: false, why } in words a player can act on.
+export function importFile(text) {
+  if (typeof text !== 'string' || text.length > 2e6) return { ok: false, why: 'That file is too large to be a save from this game.' };
+  let f;
+  try { f = JSON.parse(text); } catch { return { ok: false, why: "That file isn't a saved Reach. It couldn't be read." }; }
+  if (!f || typeof f !== 'object') return { ok: false, why: "That file isn't a saved Reach." };
+  if (f.game !== FILE_GAME) return { ok: false, why: f.game ? 'That save is from another game, not The Lost Reach.' : "That file isn't a saved Reach." };
+  if (!Number.isInteger(f.format) || f.format > FILE_FORMAT) return { ok: false, why: 'That save comes from a newer version of the game. Update the game on this device first.' };
+  const state = restore(JSON.stringify(f.state));
+  if (!state) return { ok: false, why: 'That save is damaged, so it was not loaded.' };
+  return { ok: true, state, savedAt: f.savedAt || null };
+}

@@ -1,0 +1,2063 @@
+// The Lost Reach: the map, the menus beside a tapped tile, the top bar, speeds and the cards.
+import * as G from './sim.js';
+import * as Snd from './sound.js';
+
+const $ = (id) => document.getElementById(id);
+const cv = $('map');
+const ctx = cv.getContext('2d');
+const TILE = 44;
+const LIBRARY_URL = 'https://gunderse.github.io/wellon-library/';
+
+let S = null; // the game
+let speedIx = 0;
+let paused = false;
+let cardOpen = true;
+let W = 0, H = 0, dpr = 1;
+const cam = { x: 0, y: 0, z: 1 };
+let sel = null; // selected tile {x, y}
+let dirty = true;
+let seenLog = 0;
+let demolishArm = 0; // building id armed for a second tap, until demolishAt
+let demolishAt = 0;
+let newArm = 0;
+let popUnit = null; // { type: 'band' | 'foe' | 'eyrie', id }
+let sendArm = 0; // the id of a band waiting for a tap that says where to go
+
+// ---------- small helpers ----------
+const hash = (x, y, k = 0) => {
+  let h = (x * 374761393 + y * 668265263 + k * 2246822519) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+};
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+function mix(a, b, t) {
+  const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
+  const r = Math.round(((pa >> 16) & 255) * (1 - t) + ((pb >> 16) & 255) * t);
+  const g = Math.round(((pa >> 8) & 255) * (1 - t) + ((pb >> 8) & 255) * t);
+  const bl = Math.round((pa & 255) * (1 - t) + (pb & 255) * t);
+  return `rgb(${r},${g},${bl})`;
+}
+const shade = (hex, t) => (t >= 0 ? mix(hex, '#ffffff', t) : mix(hex, '#000000', -t));
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const fmt = (n) => Math.round(n).toLocaleString('en-US');
+const month = () => (S ? G.monthOf(S) : 0);
+const winter = () => G.WINTER_MONTHS.includes(month());
+
+// Grass through the Wellon year, Seedfall to Thawrise.
+const GRASS = ['#6f7f3c', '#6e9441', '#73983f', '#83983f', '#97953f', '#a39245', '#9b8644', '#8b7c4a', '#7d7350', '#dfe3de', '#e7ebe9', '#b3b8a0'];
+
+// ---------- screen and camera ----------
+// A low camera, like a drone a little above the fields, looking north in true perspective.
+// cam.x, cam.y is the spot on the ground it looks at; it stands BACK units south of it, HIGH up.
+const BACK = 420, HIGH = 210, NEAR = 60, FAR = 1700;
+const short = () => H <= 520;
+// Wide screens put the stores, the map overview and the controls in a panel at the right.
+let side = false;
+const PANEL = () => (short() ? 280 : 300);
+const viewW = () => (side ? W - PANEL() : W);
+const topBand = () => (side ? 8 : short() ? 64 : W >= 760 ? 96 : 118);
+const botBand = () => (side ? 34 : short() ? 62 : 86);
+const midY = () => (topBand() + (H - botBand())) / 2;
+const focal = () => 360 * cam.z * clamp(Math.min(viewW() / 390, (H - topBand() - botBand()) / 400), 0.7, 1.9);
+// The spot the camera looks at sits a little below the middle of the view; the horizon is above it.
+const horizon = () => { const top = topBand(), avail = H - botBand() - top; return top + avail * 0.64 - HIGH * focal() / BACK; };
+const camY = () => cam.y + BACK;
+function resize() {
+  dpr = Math.min(3, window.devicePixelRatio || 1);
+  W = window.innerWidth; H = window.innerHeight;
+  const was = side;
+  side = W >= 900 || (W > H && W >= 700);
+  document.body.classList.toggle('side', side);
+  if (side !== was) dockControls();
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  // Safari can keep a canvas layer at low resolution until it is rebuilt (found in Defend the Realm).
+  cv.style.display = 'none'; void cv.offsetHeight; cv.style.display = 'block';
+  popPin = null; clampCam(); dirty = true; placePop(); sizeMini();
+}
+function clampCam() {
+  cam.x = clamp(cam.x, 0, G.MAP_W * TILE);
+  cam.y = clamp(cam.y, -TILE * 3, G.MAP_H * TILE + TILE * 4);
+}
+function fitToReach() {
+  const k = G.keepOf(S);
+  cam.z = 1;
+  cam.x = (k.x + 1) * TILE; cam.y = (k.y + 0.6) * TILE;
+  clampCam();
+}
+// Ground point to screen: [x, y, scale], or null when it is behind or too near the camera.
+function proj(wx, wy) {
+  const f = camY() - wy;
+  if (f < NEAR) return null;
+  const k = focal() / f;
+  return [viewW() / 2 + (wx - cam.x) * k, horizon() + HIGH * k, k];
+}
+const toScreen = (wx, wy) => { const p = proj(wx, Math.min(wy, camY() - NEAR)); return [p[0], p[1]]; };
+// Screen point to the ground under it (below the horizon only).
+function toWorld(sx, sy) {
+  const dy = Math.max(1, sy - horizon());
+  const f = HIGH * focal() / dy;
+  return [cam.x + (sx - viewW() / 2) * f / focal(), camY() - f];
+}
+// Draw upright things standing on the ground at (fx, fy), at that spot's size.
+function upright(c, fx, fy) {
+  const p = proj(fx, fy);
+  if (!p) return false;
+  const [sx, sy, k] = p;
+  c.setTransform(dpr * k, 0, 0, dpr * k, dpr * (sx - fx * k), dpr * (sy - fy * k));
+  return true;
+}
+
+// ---------- drawing the land ----------
+function drawTile(c, tx, ty, kind, m) {
+  const px = tx * TILE, py = ty * TILE;
+  const j = hash(tx, ty) - 0.5;
+  const grass = GRASS[m];
+  const snow = m === 9 || m === 10;
+  c.fillStyle = shade(grass, j * 0.035);
+  c.fillRect(px - 0.5, py - 0.5, TILE + 1, TILE + 1);
+  if (kind === 'grass' || kind === 'hill') {
+    // tufts
+    c.strokeStyle = snow ? 'rgba(120,130,120,.35)' : shade(grass, -0.22);
+    c.lineWidth = 1.4;
+    for (let i = 0; i < 3; i++) {
+      const gx = px + 6 + hash(tx, ty, i) * (TILE - 12), gy = py + 8 + hash(tx, ty, i + 9) * (TILE - 14);
+      c.beginPath(); c.moveTo(gx - 3, gy + 3); c.lineTo(gx - 1, gy - 2); c.moveTo(gx, gy + 3); c.lineTo(gx + 1, gy - 4); c.moveTo(gx + 3, gy + 3); c.lineTo(gx + 4, gy - 1); c.stroke();
+    }
+  }
+  if (kind === 'hill') {
+    const g = c.createRadialGradient(px + TILE * 0.4, py + TILE * 0.35, 2, px + TILE * 0.5, py + TILE * 0.55, TILE * 0.62);
+    g.addColorStop(0, shade(grass, snow ? 0.1 : 0.18)); g.addColorStop(0.7, shade(grass, -0.05)); g.addColorStop(1, shade(grass, -0.2));
+    c.fillStyle = g;
+    c.beginPath(); c.ellipse(px + TILE / 2, py + TILE * 0.58, TILE * 0.5, TILE * 0.36, 0, 0, Math.PI * 2); c.fill();
+  } else if (kind === 'forest') {
+    c.fillStyle = 'rgba(20,40,20,.28)'; c.fillRect(px - 0.5, py - 0.5, TILE + 1, TILE + 1);
+  } else if (kind === 'rock') {
+    c.fillStyle = shade('#8d877c', j * 0.1); c.fillRect(px, py, TILE + 0.5, TILE + 0.5);
+    for (let i = 0; i < 3; i++) {
+      const rx = px + 8 + hash(tx, ty, i + 11) * (TILE - 16), ry = py + 10 + hash(tx, ty, i + 13) * (TILE - 18), r = 5 + hash(tx, ty, i) * 6;
+      c.fillStyle = '#6f6a61'; c.beginPath(); c.ellipse(rx + 1, ry + 2, r, r * 0.72, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = snow ? '#e8ecea' : '#aaa497'; c.beginPath(); c.ellipse(rx, ry, r * 0.85, r * 0.6, 0, 0, Math.PI * 2); c.fill();
+    }
+  } else if (kind === 'water' || kind === 'ford') {
+    const ice = snow;
+    c.fillStyle = ice ? '#a9c2c9' : shade('#3e6a80', j * 0.06); c.fillRect(px, py, TILE + 0.5, TILE + 0.5);
+    c.strokeStyle = ice ? 'rgba(255,255,255,.55)' : 'rgba(190,220,230,.35)'; c.lineWidth = 1.5;
+    for (let i = 0; i < 2; i++) {
+      const wy = py + 12 + i * 16 + hash(tx, ty, i) * 6, wx = px + 6 + hash(tx, ty, i + 2) * 14;
+      c.beginPath(); c.moveTo(wx, wy); c.quadraticCurveTo(wx + 6, wy - 3, wx + 12, wy); c.stroke();
+    }
+    if (kind === 'ford') {
+      for (let i = 0; i < 4; i++) { c.fillStyle = '#9c9282'; c.beginPath(); c.ellipse(px + 7 + i * 10, py + TILE / 2 + (i % 2 ? 4 : -4), 5, 3.5, 0, 0, Math.PI * 2); c.fill(); }
+    }
+  }
+}
+
+// Trees stand up out of the ground, so they are drawn with the buildings, back to front.
+function trees(tx, ty) {
+  const out = [];
+  const px = tx * TILE, py = ty * TILE;
+  for (let i = 0; i < 4; i++) {
+    const fx = px + 8 + hash(tx, ty, i + 3) * (TILE - 16), fy = py + 10 + hash(tx, ty, i + 5) * (TILE - 16);
+    const s = 10 + hash(tx, ty, i + 7) * 6;
+    out.push({ x: fx, foot: fy, fn: (c, m) => {
+      if (S && G.withered(S, tx, ty) && pieceW(c, hash(tx, ty, i + 9) < 0.6 ? 'lr-deadpine' : 'lr-deadtree', fx, fy + s * 0.2, s * 1.9, m)) return;
+      if ((m === 9 || m === 10) && pieceW(c, 'lr-snowpine', fx, fy + s * 0.25, s * 2.0)) return;
+      if (S && G.withered(S, tx, ty)) {
+        // a dead grey tree in the Wither
+        c.strokeStyle = '#6d6a64'; c.lineWidth = 1.6;
+        c.beginPath(); c.moveTo(fx, fy); c.lineTo(fx, fy - s * 1.7); c.moveTo(fx, fy - s * 0.9); c.lineTo(fx - s * 0.45, fy - s * 1.4); c.moveTo(fx, fy - s * 1.2); c.lineTo(fx + s * 0.4, fy - s * 1.7); c.stroke();
+        return;
+      }
+      if (piece(c, hash(tx, ty, i + 9) < 0.5 ? 'hs-pine' : 'hs-pine2', fx, fy + s * 0.25, s * 2.7, m)) return;
+      const snow = m === 9 || m === 10 || m === 11;
+      c.fillStyle = 'rgba(0,0,0,.22)'; c.beginPath(); c.ellipse(fx + 2, fy, s * 0.7, s * 0.22, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#5a3d25'; c.fillRect(fx - 1.5, fy - s * 0.5, 3, s * 0.5);
+      c.fillStyle = shade('#2f4a2c', (hash(tx, ty, i) - 0.5) * 0.2);
+      c.beginPath(); c.moveTo(fx, fy - s * 2.1); c.lineTo(fx + s * 0.72, fy - s * 0.4); c.lineTo(fx - s * 0.72, fy - s * 0.4); c.closePath(); c.fill();
+      c.fillStyle = shade('#3d5e36', 0.05);
+      c.beginPath(); c.moveTo(fx, fy - s * 2.1); c.lineTo(fx + s * 0.3, fy - s * 1.2); c.lineTo(fx - s * 0.55, fy - s * 0.7); c.closePath(); c.fill();
+      if (snow) { c.fillStyle = 'rgba(245,248,248,.88)'; c.beginPath(); c.moveTo(fx, fy - s * 2.1); c.lineTo(fx + s * 0.32, fy - s * 1.45); c.lineTo(fx - s * 0.32, fy - s * 1.45); c.closePath(); c.fill(); }
+    } });
+  }
+  return out;
+}
+
+// ---------- the sky and the mountains in the north ----------
+const SKY = [['#9fb6c4', '#e3d9c2'], ['#8fb3cc', '#e8e0c8'], ['#86b0d0', '#efe3c4'], ['#7aaad4', '#f2e2b8'], ['#82a9cc', '#f0d9a8'], ['#93a9bd', '#eccf9c'],
+  ['#9aa3ad', '#e2c49a'], ['#8f969c', '#cfbfa3'], ['#7f8890', '#b9ab95'], ['#9aa5ad', '#d9dcd8'], ['#8d99a3', '#d0d6d6'], ['#a3afb6', '#dcd8c8']];
+function sky(c, edge, m) {
+  const vw = viewW();
+  if (edge <= 0) return;
+  const pano = art('lr-sky-' + G.SEASONS[m]);
+  if (pano) {
+    // the painted sky for the season, its far forest line meeting the land at the horizon; mirrored copies side by side
+    const h = edge + 2 + Math.min(18, edge * 0.06), w = h * pano.naturalWidth / pano.naturalHeight;
+    let x = -((((cam.x * cam.z * 0.05) % (2 * w)) + 2 * w) % (2 * w));
+    for (let i = 0; x < vw; i++, x += w) {
+      if (i % 2 === 0) c.drawImage(pano, x, 0, w + 0.5, h);
+      else { c.save(); c.translate(x + w, 0); c.scale(-1, 1); c.drawImage(pano, 0, 0, w + 0.5, h); c.restore(); }
+    }
+    return;
+  }
+  const g = c.createLinearGradient(0, 0, 0, edge);
+  g.addColorStop(0, SKY[m][0]); g.addColorStop(1, SKY[m][1]);
+  c.fillStyle = g; c.fillRect(0, 0, vw, edge + 2);
+  // soft clouds, drifting slowly with the camera
+  c.fillStyle = 'rgba(255,255,255,.22)';
+  for (let i = 0; i < 5; i++) {
+    const cx = ((hash(i, 1, 7) * 1.6 * vw - cam.x * 0.08) % (vw * 1.6) + vw * 1.6) % (vw * 1.6) - vw * 0.3;
+    const cy = edge * (0.12 + hash(i, 2, 7) * 0.35), r = 16 + hash(i, 3, 7) * 22;
+    c.beginPath(); c.ellipse(cx, cy, r * 1.8, r * 0.45, 0, 0, Math.PI * 2); c.ellipse(cx + r, cy + 6, r * 1.1, r * 0.35, 0, 0, Math.PI * 2); c.fill();
+  }
+  // the snow peaks of the north, then darker foothills in front, each a ragged ridge
+  const ridge = (x, seed, scale) => {
+    const t = x / scale;
+    const i = Math.floor(t), f = t - i, u = f * f * (3 - 2 * f);
+    const a = hash(i, seed, 5), b = hash(i + 1, seed, 5);
+    const i2 = Math.floor(t * 3.1), f2 = t * 3.1 - i2;
+    const c = hash(i2, seed + 9, 5), d = hash(i2 + 1, seed + 9, 5);
+    return (a + (b - a) * u) * 0.75 + (c + (d - c) * f2) * 0.25;
+  };
+  const base = edge + 2;
+  const layers = [
+    { h: Math.min(170, edge * 0.55), col: m >= 9 || m <= 0 ? '#9aa6b4' : '#7f8c9c', par: 0.05, sc: 120, seed: 1, snow: m >= 9 || m <= 1 ? 0.55 : 0.32 },
+    { h: Math.min(70, edge * 0.22), col: m >= 9 ? '#a9b0ae' : shade(GRASS[m], -0.45), par: 0.14, sc: 70, seed: 2, snow: m === 9 || m === 10 ? 0.6 : 0 },
+  ];
+  for (const L of layers) {
+    const off = cam.x * cam.z * L.par;
+    const top = base - L.h;
+    const g2 = c.createLinearGradient(0, top, 0, base);
+    g2.addColorStop(0, L.col); g2.addColorStop(1, shade(L.col.startsWith('#') ? L.col : '#7f8c9c', -0.12));
+    c.fillStyle = L.col;
+    c.beginPath(); c.moveTo(0, base);
+    for (let x = 0; x <= vw + 8; x += 6) c.lineTo(x, base - L.h * (0.35 + 0.65 * ridge(x + off, L.seed, L.sc)));
+    c.lineTo(vw, base); c.closePath(); c.fill();
+    if (L.snow) {
+      c.save(); c.clip();
+      const sg = c.createLinearGradient(0, top, 0, top + L.h * L.snow);
+      sg.addColorStop(0, 'rgba(250,252,253,.92)'); sg.addColorStop(1, 'rgba(250,252,253,0)');
+      c.fillStyle = sg; c.fillRect(0, top, vw, L.h * L.snow);
+      c.restore();
+    }
+  }
+}
+
+// ---------- drawing buildings ----------
+function roof(c, x, y, w, h, col, snowy) {
+  c.fillStyle = col; c.beginPath(); c.moveTo(x - 3, y + h); c.lineTo(x + w / 2, y); c.lineTo(x + w + 3, y + h); c.closePath(); c.fill();
+  c.strokeStyle = 'rgba(0,0,0,.3)'; c.lineWidth = 1; c.stroke();
+  if (snowy) { c.fillStyle = 'rgba(248,250,250,.92)'; c.beginPath(); c.moveTo(x + 2, y + h * 0.75); c.lineTo(x + w / 2, y); c.lineTo(x + w - 2, y + h * 0.75); c.lineTo(x + w / 2, y + h * 0.35); c.closePath(); c.fill(); }
+}
+function shadow(c, x, y, w, h) { c.fillStyle = 'rgba(0,0,0,.25)'; c.beginPath(); c.ellipse(x, y, w, h, 0, 0, Math.PI * 2); c.fill(); }
+
+function drawField(c, px, py, level, m) {
+  const T = TILE;
+  let soil = '#6e5232', crop = null;
+  if (m <= 1) crop = m === 1 ? '#7aa648' : null;
+  else if (m <= 4) crop = mix('#6f9a3a', '#c7a845', (m - 2) / 2);
+  else if (m <= 6) crop = '#d4b24c';
+  else if (m <= 8) { soil = '#8e7448'; crop = '#b79a58'; }
+  const snowy = m === 9 || m === 10;
+  c.fillStyle = snowy ? '#e9ecea' : soil;
+  c.fillRect(px + 3, py + 3, T - 6, T - 6);
+  for (let i = 0; i < 5; i++) {
+    const y = py + 7 + i * 7.5;
+    c.fillStyle = snowy ? 'rgba(150,140,120,.35)' : 'rgba(0,0,0,.18)'; c.fillRect(px + 5, y + 3, T - 10, 2);
+    if (crop && !snowy) {
+      c.fillStyle = crop;
+      if (m >= 5 && m <= 6) { for (let k = 0; k < 6; k++) { c.fillRect(px + 6 + k * 6, y - 1, 3, 4); } }
+      else if (m >= 7) c.fillRect(px + 5, y + 1, T - 10, 1.5);
+      else c.fillRect(px + 5, y, T - 10, 3);
+    }
+  }
+  if (level >= 1) {
+    c.strokeStyle = '#6a4a2a'; c.lineWidth = 2; c.strokeRect(px + 2, py + 2, T - 4, T - 4);
+    c.fillStyle = '#5a3d22'; for (const [ax, ay] of [[2, 2], [T - 2, 2], [2, T - 2], [T - 2, T - 2], [T / 2, 2], [T / 2, T - 2]]) c.fillRect(px + ax - 2, py + ay - 2, 4, 4);
+  }
+  if (level >= 2) { // a small barn in the corner
+    c.fillStyle = '#8a3a26'; c.fillRect(px + T - 17, py + T - 15, 13, 10);
+    roof(c, px + T - 17, py + T - 23, 13, 8, '#4a3020', snowy);
+  }
+}
+function drawCottage(c, px, py, level, m) {
+  if (level < 2 && piece(c, level ? 'hs-cottage2' : 'hs-cottage1', px + TILE / 2, py + TILE + 2, TILE * 1.08, m)) return;
+  const snowy = m === 9 || m === 10;
+  const T = TILE;
+  if (level === 2) {
+    shadow(c, px + T / 2, py + T - 6, T * 0.48, 5);
+    c.fillStyle = '#d6c296'; c.fillRect(px + 3, py + 19, T - 6, 18);
+    c.strokeStyle = '#6a4a2a'; c.lineWidth = 1.5; c.strokeRect(px + 3, py + 19, T - 6, 18);
+    for (let i = 1; i < 4; i++) { c.beginPath(); c.moveTo(px + 3 + i * (T - 6) / 4, py + 19); c.lineTo(px + 3 + i * (T - 6) / 4, py + 37); c.stroke(); }
+    c.fillStyle = '#a57d3f'; c.beginPath(); c.moveTo(px, py + 20); c.lineTo(px + 8, py + 6); c.lineTo(px + T - 8, py + 6); c.lineTo(px + T, py + 20); c.closePath(); c.fill();
+    if (snowy) { c.fillStyle = 'rgba(248,250,250,.9)'; c.fillRect(px + 7, py + 6, T - 14, 6); }
+    c.fillStyle = '#3b2719'; c.fillRect(px + T / 2 - 3, py + 29, 6, 8);
+    return;
+  }
+  const w = level ? 30 : 24, h = level ? 18 : 15;
+  const x = px + (T - w) / 2, y = py + T - h - 7;
+  shadow(c, px + T / 2, py + T - 6, w * 0.6, 4);
+  c.fillStyle = '#d8c49a'; c.fillRect(x, y, w, h);
+  c.strokeStyle = '#6a4a2a'; c.lineWidth = 1.4; c.strokeRect(x, y, w, h);
+  c.beginPath(); c.moveTo(x, y + h / 2); c.lineTo(x + w, y + h / 2); c.stroke();
+  c.fillStyle = '#3b2719'; c.fillRect(x + w / 2 - 3, y + h - 8, 6, 8);
+  c.fillStyle = '#f3d48a'; c.fillRect(x + 4, y + 4, 4, 4);
+  if (level) { c.fillStyle = '#7a6a5a'; c.fillRect(x + w - 8, y - 15, 5, 10); }
+  roof(c, x, y - (level ? 15 : 13), w, level ? 15 : 13, '#a57d3f', snowy);
+}
+function drawGranary(c, px, py, level, m) {
+  const snowy = m === 9 || m === 10;
+  const T = TILE;
+  const r = [11, 13, 15][level];
+  const cx = px + T / 2, base = py + T - 7;
+  shadow(c, cx, base + 1, r + 3, 4);
+  c.fillStyle = '#b3a58c'; c.fillRect(cx - r, base - r * 1.3, r * 2, r * 1.3);
+  c.fillStyle = '#9a8c74'; c.beginPath(); c.ellipse(cx, base, r, r * 0.35, 0, 0, Math.PI); c.fill();
+  c.strokeStyle = 'rgba(60,40,20,.35)'; c.lineWidth = 1;
+  for (let i = 1; i < 3; i++) { c.beginPath(); c.moveTo(cx - r, base - i * r * 0.43); c.lineTo(cx + r, base - i * r * 0.43); c.stroke(); }
+  c.fillStyle = '#3b2719'; c.fillRect(cx - 3, base - 9, 6, 9);
+  roof(c, cx - r, base - r * 1.3 - r * 1.05, r * 2, r * 1.05, '#b8913f', snowy);
+  if (level >= 1) { c.fillStyle = '#b3a58c'; c.fillRect(px + 3, base - 12, 7, 12); roof(c, px + 3, base - 18, 7, 6, '#a57d3f', snowy); }
+  if (level >= 2) { c.fillStyle = '#b3a58c'; c.fillRect(px + T - 10, base - 12, 7, 12); roof(c, px + T - 10, base - 18, 7, 6, '#a57d3f', snowy); }
+}
+function drawWoodcut(c, px, py, level, m) {
+  const snowy = m === 9 || m === 10;
+  const T = TILE;
+  shadow(c, px + T / 2, py + T - 6, T * 0.42, 4);
+  // log pile
+  const logs = [3, 5, 7][level];
+  for (let i = 0; i < logs; i++) {
+    const lx = px + 6 + (i % 3) * 7, ly = py + T - 10 - Math.floor(i / 3) * 5;
+    c.fillStyle = '#8a5a30'; c.fillRect(lx, ly - 3, 14, 5);
+    c.fillStyle = '#e0bf86'; c.beginPath(); c.arc(lx + 14, ly - 0.5, 2.5, 0, Math.PI * 2); c.fill();
+  }
+  // hut
+  const x = px + T - 22, y = py + T - 22;
+  c.fillStyle = '#9a7048'; c.fillRect(x, y, 16, 14);
+  c.strokeStyle = '#4a3020'; c.lineWidth = 1; c.strokeRect(x, y, 16, 14);
+  roof(c, x, y - 9, 16, 9, '#6a4a2a', snowy);
+  // stump and axe
+  c.fillStyle = '#7a5530'; c.fillRect(px + 8, py + 12, 8, 6); c.fillStyle = '#d8b783'; c.beginPath(); c.ellipse(px + 12, py + 12, 4, 2, 0, 0, Math.PI * 2); c.fill();
+  c.strokeStyle = '#5a3d22'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(px + 12, py + 12); c.lineTo(px + 17, py + 5); c.stroke();
+  c.fillStyle = '#8f949a'; c.fillRect(px + 15, py + 3, 4, 4);
+  if (level >= 2) { c.fillStyle = '#9a7048'; c.fillRect(px + 4, py + 18, 12, 10); roof(c, px + 4, py + 12, 12, 6, '#6a4a2a', snowy); }
+}
+function drawQuarry(c, px, py, level, m) {
+  const snowy = m === 9 || m === 10;
+  const T = TILE;
+  shadow(c, px + T / 2, py + T - 6, T * 0.44, 4);
+  // cut face of stone
+  c.fillStyle = '#8f897e'; c.beginPath(); c.moveTo(px + 4, py + T - 6); c.lineTo(px + 8, py + 14); c.lineTo(px + 22, py + 10); c.lineTo(px + 26, py + T - 6); c.closePath(); c.fill();
+  c.strokeStyle = 'rgba(40,35,30,.45)'; c.lineWidth = 1;
+  for (let i = 0; i < 3; i++) { c.beginPath(); c.moveTo(px + 7, py + 18 + i * 7); c.lineTo(px + 24, py + 17 + i * 7); c.stroke(); }
+  if (snowy) { c.fillStyle = 'rgba(248,250,250,.9)'; c.beginPath(); c.moveTo(px + 8, py + 14); c.lineTo(px + 22, py + 10); c.lineTo(px + 21, py + 14); c.lineTo(px + 9, py + 17); c.closePath(); c.fill(); }
+  // blocks ready to haul
+  const blocks = [2, 4, 6][level];
+  for (let i = 0; i < blocks; i++) {
+    const bx = px + 24 + (i % 3) * 6, by = py + T - 10 - Math.floor(i / 3) * 5;
+    c.fillStyle = '#bdb6a8'; c.fillRect(bx, by, 6, 5); c.strokeStyle = '#6f6a61'; c.strokeRect(bx, by, 6, 5);
+  }
+  // a wooden lifting frame
+  c.strokeStyle = '#6a4a2a'; c.lineWidth = 2;
+  c.beginPath(); c.moveTo(px + 28, py + T - 10); c.lineTo(px + 34, py + 8); c.lineTo(px + 40, py + T - 10); c.moveTo(px + 34, py + 8); c.lineTo(px + 22, py + 12); c.stroke();
+  c.strokeStyle = '#3b2719'; c.lineWidth = 1; c.beginPath(); c.moveTo(px + 22, py + 12); c.lineTo(px + 22, py + 20); c.stroke();
+}
+function drawCounting(c, px, py, level, m) {
+  const snowy = m === 9 || m === 10;
+  const T = TILE;
+  const w = [26, 30, 32][level], h = [16, 20, 20][level];
+  const x = px + (T - w) / 2, y = py + T - h - 6;
+  shadow(c, px + T / 2, py + T - 5, w * 0.62, 4);
+  c.fillStyle = '#b4ab9a'; c.fillRect(x, y, w, h);
+  c.strokeStyle = '#5c554b'; c.lineWidth = 1.4; c.strokeRect(x, y, w, h);
+  c.fillStyle = '#4a3020'; c.fillRect(x + w / 2 - 4, y + h - 10, 8, 10);
+  c.strokeStyle = '#2b2118'; c.lineWidth = 1; c.beginPath(); c.moveTo(x + w / 2 - 4, y + h - 6); c.lineTo(x + w / 2 + 4, y + h - 6); c.stroke();
+  c.fillStyle = '#2b2118'; c.fillRect(x + 4, y + 5, 4, 5); c.fillRect(x + w - 8, y + 5, 4, 5);
+  roof(c, x, y - 12, w, 12, '#5f6670', snowy);
+  if (level >= 2) { c.fillStyle = '#b4ab9a'; c.fillRect(x + w - 9, y - 22, 9, 12); roof(c, x + w - 9, y - 30, 9, 8, '#5f6670', snowy); }
+  // the sign of a crown
+  c.fillStyle = '#e2b44c'; c.beginPath(); c.arc(x - 1, y + 6, 3.5, 0, Math.PI * 2); c.fill();
+  c.strokeStyle = '#6a4a2a'; c.beginPath(); c.moveTo(x - 1, y + 2); c.lineTo(x + 3, y + 2); c.stroke();
+}
+function drawMarket(c, px, py, level, m) {
+  const snowy = m === 9 || m === 10;
+  const T = TILE;
+  shadow(c, px + T / 2, py + T - 5, T * 0.46, 4);
+  const stalls = [[px + 4, '#a8402e'], [px + 24, '#3f6e3a'], [px + 14, '#c08a2e']].slice(0, level + 1 >= 2 ? (level >= 2 ? 3 : 2) : 2);
+  const ys = [py + T - 20, py + T - 20, py + T - 30];
+  stalls.forEach(([sx, col], i) => {
+    const sy = ys[i];
+    c.fillStyle = '#8a6a44'; c.fillRect(sx + 1, sy + 6, 2, 12); c.fillRect(sx + 13, sy + 6, 2, 12);
+    c.fillStyle = '#c9a26a'; c.fillRect(sx, sy + 11, 16, 5);
+    // striped awning
+    for (let k = 0; k < 4; k++) { c.fillStyle = k % 2 ? '#efe4cc' : col; c.fillRect(sx - 1 + k * 4.5, sy, 4.5, 7); }
+    if (snowy) { c.fillStyle = 'rgba(248,250,250,.9)'; c.fillRect(sx - 1, sy - 1, 18, 2); }
+    c.fillStyle = '#d8b04a'; c.beginPath(); c.arc(sx + 5, sy + 10, 2, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#7aa648'; c.beginPath(); c.arc(sx + 10, sy + 10, 2, 0, Math.PI * 2); c.fill();
+  });
+}
+function drawKeep(c, px, py, m) {
+  const snowy = m === 9 || m === 10;
+  const T = TILE * 2;
+  shadow(c, px + T / 2, py + T - 8, T * 0.46, 8);
+  c.fillStyle = 'rgba(120,95,60,.55)'; c.beginPath(); c.ellipse(px + T / 2, py + T * 0.62, T * 0.46, T * 0.3, 0, 0, Math.PI * 2); c.fill();
+  // curtain wall
+  const wx = px + 10, wy = py + 30, ww = T - 20, wh = 40;
+  c.fillStyle = '#a49b8b'; c.fillRect(wx, wy, ww, wh);
+  c.strokeStyle = '#5c554b'; c.lineWidth = 1.6; c.strokeRect(wx, wy, ww, wh);
+  c.fillStyle = '#a49b8b';
+  for (let i = 0; i < 7; i++) c.fillRect(wx + i * (ww / 6.5), wy - 5, ww / 13, 5);
+  // gate
+  c.fillStyle = '#3b2719'; c.beginPath(); c.moveTo(wx + ww / 2 - 7, wy + wh); c.lineTo(wx + ww / 2 - 7, wy + wh - 12); c.arc(wx + ww / 2, wy + wh - 12, 7, Math.PI, 0); c.lineTo(wx + ww / 2 + 7, wy + wh); c.fill();
+  // tower
+  const tx = px + T / 2 - 13, ty = py + 6;
+  c.fillStyle = '#b8af9e'; c.fillRect(tx, ty, 26, 38);
+  c.strokeStyle = '#5c554b'; c.strokeRect(tx, ty, 26, 38);
+  for (let i = 0; i < 4; i++) { c.fillStyle = '#b8af9e'; c.fillRect(tx + i * 7.3, ty - 5, 4.4, 5); }
+  c.fillStyle = '#2b2118'; c.fillRect(tx + 10, ty + 12, 5, 8);
+  if (snowy) { c.fillStyle = 'rgba(248,250,250,.92)'; c.fillRect(tx, ty - 5, 26, 3); c.fillRect(wx, wy - 5, ww, 3); }
+  // pennant
+  c.strokeStyle = '#3b2719'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(tx + 13, ty - 5); c.lineTo(tx + 13, ty - 22); c.stroke();
+  c.fillStyle = '#9e2b22'; c.beginPath(); c.moveTo(tx + 13, ty - 22); c.lineTo(tx + 27, ty - 18); c.lineTo(tx + 13, ty - 14); c.closePath(); c.fill();
+}
+function drawBuilding(c, kind, level, px, py, m) {
+  if (paintedBuilding(c, kind, level, px, py, m)) return;
+  if (kind === 'keep') return drawKeep(c, px, py, m);
+  if (kind === 'field') return drawField(c, px, py, level, m);
+  if (kind === 'cottage') return drawCottage(c, px, py, level, m);
+  if (kind === 'granary') return drawGranary(c, px, py, level, m);
+  if (kind === 'woodcut') return drawWoodcut(c, px, py, level, m);
+  if (kind === 'quarry') return drawQuarry(c, px, py, level, m);
+  if (kind === 'counting') return drawCounting(c, px, py, level, m);
+  if (kind === 'market') return drawMarket(c, px, py, level, m);
+  if (kind === 'forge') return drawForge(c, px, py, level, m);
+  if (kind === 'dock') return drawDock(c, px, py, level, m);
+  if (kind === 'roofs') return drawRoofs(c, px, py, level, m);
+  if (kind === 'hall') return drawHall(c, px, py, level, m);
+}
+// The hero stands beside their quarter once they have come.
+function drawHero(c, b) {
+  const h = G.BUILDINGS[b.kind].hero, im = HIMG['fg' + h];
+  if (!h || !S.heroes[h] || !im || !im.complete || !im.naturalWidth) return;
+  const hh = 26, ww = hh * im.naturalWidth / im.naturalHeight;
+  const x = b.x * TILE + TILE - ww * 0.4, y = b.y * TILE + TILE - hh - 1;
+  shadow(c, x + ww / 2, b.y * TILE + TILE - 1, ww * 0.35, 2.5);
+  c.drawImage(im, x, y, ww, hh);
+}
+function drawForge(c, px, py, level, m) {
+  const snowy = m === 9 || m === 10, T = TILE;
+  const w = [26, 30, 34][level], h = [16, 18, 20][level];
+  const x = px + (T - w) / 2 - 3, y = py + T - h - 6;
+  shadow(c, px + T / 2, py + T - 5, w * 0.62, 4);
+  c.fillStyle = '#7c7368'; c.fillRect(x, y, w, h);
+  c.strokeStyle = '#3c362f'; c.lineWidth = 1.2; c.strokeRect(x, y, w, h);
+  for (let i = 1; i < 3; i++) { c.beginPath(); c.moveTo(x, y + i * h / 3); c.lineTo(x + w, y + i * h / 3); c.stroke(); }
+  // the glowing forge mouth
+  const g = c.createRadialGradient(x + w / 2, y + h - 5, 1, x + w / 2, y + h - 5, 9);
+  g.addColorStop(0, '#ffd27a'); g.addColorStop(0.5, '#e0702a'); g.addColorStop(1, '#4a2014');
+  c.fillStyle = g; c.beginPath(); c.moveTo(x + w / 2 - 6, y + h); c.lineTo(x + w / 2 - 6, y + h - 7); c.arc(x + w / 2, y + h - 7, 6, Math.PI, 0); c.lineTo(x + w / 2 + 6, y + h); c.closePath(); c.fill();
+  roof(c, x - 1, y - 10, w + 2, 10, '#4b3a2c', snowy);
+  // chimney with smoke
+  const cx = x + w - 8;
+  c.fillStyle = '#5c5249'; c.fillRect(cx, y - 20 - level * 3, 6, 14 + level * 3);
+  c.fillStyle = 'rgba(80,72,66,.45)';
+  for (let i = 0; i < 3; i++) { c.beginPath(); c.arc(cx + 3 + i * 3, y - 24 - level * 3 - i * 6, 3 + i, 0, Math.PI * 2); c.fill(); }
+  // anvil
+  c.fillStyle = '#2d2a28'; c.fillRect(x - 6, py + T - 11, 7, 3); c.fillRect(x - 4, py + T - 8, 3, 4);
+  if (level >= 1) { c.fillStyle = '#8a6a44'; c.fillRect(x + w + 1, py + T - 14, 4, 9); c.fillStyle = '#b9b2a6'; c.fillRect(x + w, py + T - 16, 6, 2); }
+}
+function drawDock(c, px, py, level, m) {
+  const snowy = m === 9 || m === 10, T = TILE;
+  shadow(c, px + T / 2, py + T - 5, T * 0.46, 4);
+  // a store shed
+  const w = [18, 22, 26][level];
+  c.fillStyle = '#8f6c45'; c.fillRect(px + 3, py + T - 20, w, 14);
+  c.strokeStyle = '#4a321c'; c.lineWidth = 1; c.strokeRect(px + 3, py + T - 20, w, 14);
+  roof(c, px + 2, py + T - 29, w + 2, 9, '#6b4a30', snowy);
+  // stacked crates and a barrel
+  for (let i = 0; i <= level; i++) { c.fillStyle = '#b48a55'; c.fillRect(px + w + 5 + (i % 2) * 7, py + T - 12 - Math.floor(i / 2) * 6, 6, 6); c.strokeStyle = '#5e4326'; c.strokeRect(px + w + 5 + (i % 2) * 7, py + T - 12 - Math.floor(i / 2) * 6, 6, 6); }
+  // a small ship's mast and furled sail behind
+  c.strokeStyle = '#5a3d22'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(px + T - 6, py + T - 8); c.lineTo(px + T - 6, py - 6 - level * 4); c.stroke();
+  c.fillStyle = '#efe4cc'; c.beginPath(); c.moveTo(px + T - 6, py - 2 - level * 4); c.lineTo(px + T + 6, py + 10); c.lineTo(px + T - 6, py + 12); c.closePath(); c.fill();
+  c.strokeStyle = '#8a7a5c'; c.lineWidth = 0.8; c.stroke();
+  // pennant
+  c.fillStyle = '#2e5a7a'; c.beginPath(); c.moveTo(px + T - 6, py - 6 - level * 4); c.lineTo(px + T + 2, py - 4 - level * 4); c.lineTo(px + T - 6, py - 2 - level * 4); c.fill();
+}
+function drawRoofs(c, px, py, level, m) {
+  const snowy = m === 9 || m === 10, T = TILE;
+  shadow(c, px + T / 2, py + T - 5, T * 0.46, 4);
+  const houses = [[px + 3, 13, 22], [px + 16, 12, 28], [px + 28, 12, 20]].slice(0, level + 1 >= 3 ? 3 : 2);
+  if (level >= 1) houses[1][2] += 4;
+  for (const [hx, hw, hh] of houses) {
+    const y = py + T - 5 - hh;
+    c.fillStyle = '#a89d8c'; c.fillRect(hx, y, hw, hh);
+    c.strokeStyle = '#4c443b'; c.lineWidth = 1; c.strokeRect(hx, y, hw, hh);
+    c.fillStyle = '#2b2118'; c.fillRect(hx + hw / 2 - 2, y + 5, 4, 4); c.fillRect(hx + hw / 2 - 2, y + hh - 9, 4, 4);
+    // steep slate roof
+    c.fillStyle = snowy ? '#eef2f2' : '#3e4651'; c.beginPath(); c.moveTo(hx - 1, y); c.lineTo(hx + hw / 2, y - 11); c.lineTo(hx + hw + 1, y); c.closePath(); c.fill();
+  }
+  // a lantern on the tallest roof
+  const [tx, tw, th] = houses[1];
+  c.fillStyle = '#f0c35c'; c.beginPath(); c.arc(tx + tw / 2, py + T - 5 - th - 13, 2, 0, Math.PI * 2); c.fill();
+}
+function drawHall(c, px, py, level, m) {
+  const snowy = m === 9 || m === 10, T = TILE;
+  const w = [30, 34, 38][level], h = [15, 17, 19][level];
+  const x = px + (T - w) / 2, y = py + T - h - 6;
+  shadow(c, px + T / 2, py + T - 5, w * 0.62, 4);
+  c.fillStyle = '#9a6e45'; c.fillRect(x, y, w, h);
+  c.strokeStyle = '#4a321c'; c.lineWidth = 1.2; c.strokeRect(x, y, w, h);
+  for (let i = 1; i < 5; i++) { c.beginPath(); c.moveTo(x + i * w / 5, y); c.lineTo(x + i * w / 5, y + h); c.stroke(); }
+  // warm windows and a wide door
+  c.fillStyle = '#f2c46a'; c.fillRect(x + 4, y + 4, 4, 5); c.fillRect(x + w - 8, y + 4, 4, 5);
+  c.fillStyle = '#4a3020'; c.fillRect(x + w / 2 - 5, y + h - 11, 10, 11);
+  roof(c, x - 2, y - 12, w + 4, 12, '#7a3b28', snowy);
+  // a banner on a pole
+  c.strokeStyle = '#5a3d22'; c.lineWidth = 1.4; c.beginPath(); c.moveTo(x + w - 3, y - 12); c.lineTo(x + w - 3, y - 26 - level * 2); c.stroke();
+  c.fillStyle = '#2f5d3a'; c.fillRect(x + w - 2, y - 26 - level * 2, 8, 6);
+  // musical notes rising
+  c.fillStyle = 'rgba(245,236,214,.85)';
+  for (let i = 0; i <= level; i++) { c.beginPath(); c.arc(x + 6 + i * 6, y - 16 - i * 5, 1.6, 0, Math.PI * 2); c.fill(); c.fillRect(x + 7.2 + i * 6, y - 22 - i * 5, 0.9, 6); }
+}
+function drawSite(c, b, m) {
+  const px = b.x * TILE, py = b.y * TILE;
+  const t = b.workTotal ? 1 - b.work / b.workTotal : 1;
+  if (b.level === 0 && art('lr-site')) {
+    const sz = G.sizeOf(b.kind);
+    pieceW(c, 'lr-site', px + TILE * sz / 2, py + TILE * sz + 2, TILE * sz * 1.15, m);
+    c.save(); c.globalAlpha = 0.15 + 0.65 * t; drawBuilding(c, b.kind, 0, px, py, m); c.restore();
+  } else if (b.level > 0 && art('lr-scaffold')) {
+    drawBuilding(c, b.kind, b.level - 1, px, py, m);
+    pieceW(c, 'lr-scaffold', px + TILE / 2, py + TILE + 1, TILE * 0.95, m);
+  } else if (b.level === 0) {
+    // a marked plot: stakes and string, the building rising faintly
+    c.save(); c.globalAlpha = 0.3 + 0.5 * t; drawBuilding(c, b.kind, 0, px, py, m); c.restore();
+    c.strokeStyle = '#f5ecd6'; c.setLineDash([4, 3]); c.lineWidth = 1.5; c.strokeRect(px + 3, py + 3, TILE - 6, TILE - 6); c.setLineDash([]);
+  } else {
+    drawBuilding(c, b.kind, b.level - 1, px, py, m);
+    // scaffold poles
+    c.strokeStyle = '#d8b783'; c.lineWidth = 1.5;
+    c.beginPath(); c.moveTo(px + 6, py + TILE - 4); c.lineTo(px + 6, py + 8); c.moveTo(px + TILE - 6, py + TILE - 4); c.lineTo(px + TILE - 6, py + 8); c.moveTo(px + 6, py + 12); c.lineTo(px + TILE - 6, py + 12); c.stroke();
+  }
+  // progress bar
+  c.fillStyle = 'rgba(20,12,6,.7)'; c.fillRect(px + 6, py + TILE - 6, TILE - 12, 5);
+  c.fillStyle = '#f0c35c'; c.fillRect(px + 7, py + TILE - 5, (TILE - 14) * t, 3);
+}
+function bar(c, b) {
+  const px = b.x * TILE, py = b.y * TILE;
+  const t = b.workTotal ? 1 - b.work / b.workTotal : 1;
+  c.fillStyle = 'rgba(20,12,6,.7)'; c.fillRect(px + 6, py + TILE - 6, TILE - 12, 5);
+  c.fillStyle = '#f0c35c'; c.fillRect(px + 7, py + TILE - 5, (TILE - 14) * t, 3);
+}
+function pips(c, b) {
+  const n = G.BUILDINGS[b.kind].levels.length;
+  if (n < 2 || b.work > 0) return;
+  const px = b.x * TILE, py = b.y * TILE;
+  for (let i = 0; i < n; i++) {
+    c.fillStyle = i <= b.level ? '#f0c35c' : 'rgba(20,12,6,.55)';
+    c.beginPath(); c.arc(px + TILE / 2 + (i - (n - 1) / 2) * 7, py + TILE - 2, 2.4, 0, Math.PI * 2); c.fill();
+  }
+}
+
+// Ground colours for the perspective view.
+function groundCol(kind, tx, ty, m) {
+  const j = (hash(tx, ty) - 0.5) * 0.06;
+  const snow = m === 9 || m === 10;
+  if (kind === 'forest') return shade(snow ? '#c9cfca' : GRASS[m], -0.28 + j);
+  if (kind === 'hill') return shade(GRASS[m], 0.06 + j);
+  if (kind === 'rock') return shade(snow ? '#d7dbd8' : '#8d877c', j);
+  if (kind === 'water') return snow ? '#a9c2c9' : shade('#3e6a80', j);
+  if (kind === 'ford') return snow ? '#b4c8cc' : shade('#5d8696', j);
+  if (kind === 'wild') return shade(snow ? '#c3c9c4' : GRASS[m], -0.2 + j);
+  return shade(GRASS[m], j);
+}
+// Painted ground, laid over the perspective tiles as a pattern fixed to the land, with the season, the dark
+// outside the Reach and the far haze laid over it as one wash of colour.
+const TEXW = TILE * 2.6;
+// Each ground painting is washed once a month with its season (and darker outside the Reach), then laid as a pattern.
+const GTEX = new Map();
+let gtexMonth = -1;
+function gtex(n, m, dark, out) {
+  if (m !== gtexMonth) { GTEX.clear(); gtexMonth = m; }
+  const key = `${n}|${dark}|${out}`;
+  if (GTEX.has(key)) return GTEX.get(key);
+  const im = art(n); if (!im) return null;
+  const sz = im.naturalWidth;
+  const c = document.createElement('canvas'); c.width = c.height = sz;
+  const x = c.getContext('2d'); x.drawImage(im, 0, 0);
+  const snow = m === 9 || m === 10, dead = n === 'lr-gr-wither', rock = n === 'lr-gr-rock';
+  const wash = (col, a) => { if (a > 0) { x.globalAlpha = a; x.fillStyle = col; x.fillRect(0, 0, sz, sz); x.globalAlpha = 1; } };
+  if (snow) wash('#e7ebe9', dead ? 0.55 : rock ? 0.7 : 0.84);
+  else if (!dead && !rock) wash(GRASS[m], m === 11 ? 0.5 : m >= 6 ? 0.42 : 0.22);
+  if (dark === 'forest') wash('#14280f', 0.38); else if (dark === 'wild') wash('#0c0a06', 0.2);
+  if (out) wash('#1a120b', 0.32);
+  const t = document.createElement('canvas'); t.width = t.height = 16;
+  const tx = t.getContext('2d'); tx.drawImage(c, 0, 0, 16, 16);
+  const d = tx.getImageData(0, 0, 16, 16).data; const avg = [0, 0, 0];
+  for (let i = 0; i < d.length; i += 4) { avg[0] += d[i]; avg[1] += d[i + 1]; avg[2] += d[i + 2]; }
+  const g = { pat: ctx.createPattern(c, 'repeat'), size: sz, solid: `rgb(${avg.map((v) => Math.round(v / 256)).join(',')})` };
+  GTEX.set(key, g);
+  return g;
+}
+function groundTex(kind, tx, ty, m, inside) {
+  const dead = kind !== 'wild' && G.withered(S, tx, ty);
+  const n = dead ? 'lr-gr-wither' : kind === 'rock' ? 'lr-gr-rock' : kind === 'hill' || kind === 'forest' ? 'lr-gr-hill' : kind === 'grass' || kind === 'wild' ? 'lr-gr-grass' : null;
+  return n ? gtex(n, m, kind === 'forest' || kind === 'wild' ? kind : '', !inside) : null;
+}
+// The far haze over the land, as one wash that thickens with distance.
+function fogWash(c, vw, haze) {
+  const yAt = (d) => horizon() + HIGH * focal() / d;
+  const y0 = yAt(FAR), y1 = yAt(500);
+  if (y1 <= y0) return;
+  const g = c.createLinearGradient(0, y0, 0, y1);
+  for (let i = 0; i <= 8; i++) { const d = FAR - (FAR - 500) * i / 8, y = yAt(d), f = (d - 500) / (FAR - 500); g.addColorStop(clamp((y - y0) / (y1 - y0), 0, 1), haze + Math.round(f * 0.75 * 255).toString(16).padStart(2, '0')); }
+  c.fillStyle = g; c.fillRect(0, y0 - 1, vw, y1 - y0 + 1);
+}
+function fillTex(c, q, x0, x1, g) {
+  const [fl, , , nl] = q, kf = fl[2], kn = nl[2];
+  const ya = camY() - focal() / kf, yb = camY() - focal() / kn; // the world rows of the far and near edges
+  const dwy = yb - ya || 1, xm = (x0 + x1) / 2, ym = (ya + yb) / 2;
+  const A = (kf + kn) / 2, C = (xm - cam.x) * (kn - kf) / dwy, D = (nl[1] - fl[1]) / dwy;
+  const E = viewW() / 2 + (xm - cam.x) * A - A * xm - C * ym, F = (fl[1] + nl[1]) / 2 - D * ym;
+  const sc = TEXW / g.size;
+  g.pat.setTransform(new DOMMatrix([A * sc, 0, C * sc, D * sc, E, F]));
+  c.fillStyle = g.pat; c.fill();
+}
+function quad(c, pts) { c.beginPath(); c.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < 4; i++) c.lineTo(pts[i][0], pts[i][1]); c.closePath(); }
+// The four corners of a patch of ground on screen, clipped at the near plane.
+function corners(x0, y0, x1, y1) {
+  const lim = camY() - NEAR;
+  const a = Math.min(y0, lim), b = Math.min(y1, lim);
+  if (a >= b) return null;
+  return [proj(x0, a), proj(x1, a), proj(x1, b), proj(x0, b)];
+}
+function fieldPersp(c, b, m, alpha) {
+  const px = b.x * TILE, py = b.y * TILE;
+  let soil = '#6e5232', crop = null;
+  if (m === 1) crop = '#7aa648';
+  else if (m >= 2 && m <= 4) crop = mix('#6f9a3a', '#c7a845', (m - 2) / 2);
+  else if (m >= 5 && m <= 6) crop = '#d4b24c';
+  else if (m >= 7 && m <= 8) { soil = '#8e7448'; crop = '#b79a58'; }
+  const snowy = m === 9 || m === 10;
+  c.globalAlpha = alpha;
+  const n = 6;
+  for (let i = 0; i < n; i++) {
+    const q = corners(px + 3, py + 3 + i * (TILE - 6) / n, px + TILE - 3, py + 3 + (i + 1) * (TILE - 6) / n);
+    if (!q) continue;
+    quad(c, q);
+    c.fillStyle = snowy ? (i % 2 ? '#e3e6e3' : '#eef0ee') : i % 2 ? soil : (crop || shade(soil, 0.08));
+    c.fill();
+  }
+  if (b.level >= 1) { const q = corners(px + 2, py + 2, px + TILE - 2, py + TILE - 2); if (q) { quad(c, q); c.strokeStyle = '#5a3d22'; c.lineWidth = Math.max(1, q[3][2] * 2); c.stroke(); } }
+  c.globalAlpha = 1;
+}
+// Small upright things on the ground: grass tufts, stones and the swell of hills.
+// ---------- bands, flocks, wanderers and eyries ----------
+const lerp = (u) => { const t = S.dayFrac || 0; return [((u.ox ?? u.x) + (u.x - (u.ox ?? u.x)) * t) * TILE, ((u.oy ?? u.y) + (u.y - (u.oy ?? u.y)) * t) * TILE]; };
+const BAND_COL = ['#2e5a8a', '#8a2e2e', '#2e7a4a'];
+function unitProps(list) {
+  const now = performance.now() / 1000;
+  for (const e of S.eyries) {
+    const px = e.x * TILE, py = e.y * TILE;
+    list.push({ x: px + TILE / 2, foot: py + TILE - 4, fn: (c) => drawEyrie(c, px, py, e, now) });
+  }
+  S.bands.forEach((b, i) => {
+    const [wx, wy] = lerp(b);
+    list.push({ x: wx, foot: wy, fn: (c) => drawBand(c, wx, wy, b, BAND_COL[i % 3]) });
+  });
+  for (const f of S.foes) {
+    if (!G.seenFoe(S, f)) continue;
+    const [wx, wy] = lerp(f);
+    list.push({ x: wx, foot: wy, fn: (c) => (f.kind === 'augers' ? drawFlock(c, wx, wy, f, now) : drawWanderers(c, wx, wy, f, now)) });
+  }
+}
+function drawEyrie(c, px, py, e, now) {
+  const cx = px + TILE / 2, by = py + TILE - 4;
+  if (pieceW(c, e.cleared ? 'lr-eyrie2' : 'lr-eyrie', cx, by + 6, TILE * 1.35)) {
+    if (!e.cleared) for (let i = 0; i < 3; i++) { const a = now * 1.2 + i * 2.1, dx = Math.cos(a) * 20; piece(c, 'lr-auger-fly', cx + dx, by - 58 + Math.sin(a * 1.3) * 5, 11, null, Math.sin(a) > 0); }
+    return;
+  }
+  shadow(c, cx, by, 16, 4);
+  c.fillStyle = '#5d5850'; c.beginPath(); c.moveTo(cx - 16, by); c.lineTo(cx - 7, by - 34); c.lineTo(cx + 2, by - 42); c.lineTo(cx + 9, by - 30); c.lineTo(cx + 16, by); c.closePath(); c.fill();
+  c.fillStyle = '#7a756b'; c.beginPath(); c.moveTo(cx - 7, by - 34); c.lineTo(cx + 2, by - 42); c.lineTo(cx, by - 20); c.lineTo(cx - 10, by - 12); c.closePath(); c.fill();
+  // the nest of sticks
+  c.strokeStyle = e.cleared ? '#5a4a3a' : '#3b2719'; c.lineWidth = 1.4;
+  for (let i = 0; i < 5; i++) { c.beginPath(); c.moveTo(cx - 9 + i * 2, by - 40 + (i % 2) * 2); c.lineTo(cx - 1 + i * 2.5, by - 44 + (i % 2)); c.stroke(); }
+  if (e.cleared) { c.fillStyle = 'rgba(245,236,214,.9)'; c.font = '700 9px Nunito, sans-serif'; c.textAlign = 'center'; c.fillText('broken', cx, by + 9); return; }
+  for (let i = 0; i < 3; i++) { const a = now * 1.6 + i * 2.1; bird(c, cx + Math.cos(a) * 14, by - 50 + Math.sin(a * 1.3) * 4, 5, now * 8 + i); }
+}
+function bird(c, x, y, w, t) {
+  const f = Math.sin(t) * w * 0.45;
+  c.strokeStyle = '#1d1712'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(x - w, y - f); c.quadraticCurveTo(x - w * 0.4, y - w * 0.2, x, y); c.quadraticCurveTo(x + w * 0.4, y - w * 0.2, x + w, y - f); c.stroke();
+}
+function drawFlock(c, wx, wy, f, now) {
+  c.save(); c.translate(wx, wy); c.scale(1.4, 1.4); c.translate(-wx, -wy);
+  shadow(c, wx, wy, 12, 3);
+  const n = Math.min(9, f.n);
+  if (art('lr-auger-fly')) {
+    const k = G.keepOf(S), tg = S.buildings.find((o) => o.id === f.target) || k;
+    const left = tg.x + 0.5 < f.x;
+    for (let i = 0; i < Math.min(5, n); i++) { const ox = ((i % 3) - 1) * 10 + (i > 2 ? 5 : 0), oy = -22 - Math.floor(i / 3) * 7 + Math.sin(now * 3 + i * 1.7) * 2.5; piece(c, i % 2 ? 'lr-auger-fly2' : 'lr-auger-fly', wx + ox, wy + oy - 4, 16, null, left); }
+  } else if (art('fg-auger')) {
+    const k = G.keepOf(S), tg = S.buildings.find((o) => o.id === f.target) || k;
+    const left = tg.x + 0.5 < f.x;
+    for (let i = 0; i < Math.min(5, n); i++) { const ox = ((i % 3) - 1) * 8 + (i > 2 ? 4 : 0), oy = -6 - Math.floor(i / 3) * 4 - Math.abs(Math.sin(now * 5 + i)) * 4; piece(c, 'fg-auger', wx + ox, wy + oy, 20, null, left); }
+  } else for (let i = 0; i < n; i++) { const ox = ((i % 3) - 1) * 9 + Math.sin(now * 2 + i) * 2, oy = -26 - Math.floor(i / 3) * 6 + Math.cos(now * 1.7 + i) * 2; bird(c, wx + ox, wy + oy, 6, now * 9 + i * 1.3); }
+  tag(c, wx, wy - 50, `${f.n}`, '#7a1e14');
+  c.restore();
+}
+function drawWanderers(c, wx, wy, f, now) {
+  c.save(); c.translate(wx, wy); c.scale(1.4, 1.4); c.translate(-wx, -wy);
+  const n = Math.min(5, f.n);
+  if (art('fg-processed')) for (let i = 0; i < Math.min(4, n); i++) { const x = wx + (i - (Math.min(4, n) - 1) / 2) * 7, y = wy - (i % 2) * 3; shadow(c, x, y, 4, 1.4); piece(c, 'fg-processed', x, y + 1, 20 + Math.sin(now * 2 + i) * 0.4, null, true); }
+  else for (let i = 0; i < n; i++) {
+    const x = wx + (i - (n - 1) / 2) * 6, y = wy - (i % 2) * 3;
+    shadow(c, x, y, 3, 1.2);
+    c.fillStyle = '#8f8c86'; c.fillRect(x - 2, y - 12 + Math.sin(now * 2 + i) * 0.5, 4, 9);
+    c.beginPath(); c.arc(x, y - 14, 2.4, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#111'; c.fillRect(x - 1.3, y - 14.6, 0.9, 0.9); c.fillRect(x + 0.4, y - 14.6, 0.9, 0.9);
+  }
+  tag(c, wx, wy - 24, `${f.n}`, '#5d5a55');
+  c.restore();
+}
+function tag(c, x, y, text, col) {
+  c.font = '800 9px Nunito, sans-serif'; c.textAlign = 'center';
+  const w = c.measureText(text).width + 8;
+  c.fillStyle = col; c.beginPath(); c.roundRect(x - w / 2, y - 7, w, 11, 5); c.fill();
+  c.fillStyle = '#f5ecd6'; c.fillText(text, x, y + 1.5);
+}
+function drawBand(c, wx, wy, b, col) {
+  c.save(); c.translate(wx, wy); c.scale(1.4, 1.4); c.translate(-wx, -wy);
+  const sel = popUnit && popUnit.type === 'band' && popUnit.id === b.id;
+  if (sel || sendArm === b.id) { c.strokeStyle = '#f0c35c'; c.lineWidth = 2; c.beginPath(); c.ellipse(wx, wy, 14, 5, 0, 0, Math.PI * 2); c.stroke(); }
+  shadow(c, wx, wy, 11, 3);
+  const n = Math.min(4, Math.ceil(b.men / 2));
+  if (art('fg-militia')) {
+    for (let i = 0; i < Math.min(3, n); i++) { const x = wx + (i - 1) * 7 + 2, y = wy - (i % 2) * 2; piece(c, 'fg-militia', x, y + 1, 22, null, (b.tx != null && b.tx < b.x)); }
+  } else for (let i = 0; i < n; i++) {
+    const x = wx + (i - (n - 1) / 2) * 6, y = wy - (i % 2) * 2;
+    c.fillStyle = col; c.fillRect(x - 2.2, y - 11, 4.4, 8);
+    c.fillStyle = '#e0c9a6'; c.beginPath(); c.arc(x, y - 13, 2.4, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#6f6a61'; c.beginPath(); c.arc(x, y - 14, 2.5, Math.PI, 0); c.fill();
+    c.strokeStyle = '#8a6a44'; c.lineWidth = 1; c.beginPath(); c.moveTo(x + 3, y - 2); c.lineTo(x + 3, y - 20); c.stroke();
+    c.fillStyle = '#c9ccd2'; c.beginPath(); c.moveTo(x + 3, y - 23); c.lineTo(x + 4.5, y - 19); c.lineTo(x + 1.5, y - 19); c.fill();
+  }
+  // the band's banner
+  if (pieceW(c, ['lr-banner-blue', 'lr-banner-red', 'lr-banner-green'][BAND_COL.indexOf(col)] || 'lr-banner-blue', wx - 10, wy + 1, 14)) {
+    if (b.train > 0) tag(c, wx, wy - 36, `training ${b.train}d`, '#6b5636');
+    else if (b.hp < 60) tag(c, wx, wy - 36, 'hurt', '#8a3b24');
+    c.restore(); return;
+  }
+  c.strokeStyle = '#5a3d22'; c.lineWidth = 1.4; c.beginPath(); c.moveTo(wx - 9, wy); c.lineTo(wx - 9, wy - 30); c.stroke();
+  c.fillStyle = col; c.beginPath(); c.moveTo(wx - 9, wy - 30); c.lineTo(wx + 3, wy - 27); c.lineTo(wx - 9, wy - 23); c.fill();
+  if (b.train > 0) tag(c, wx, wy - 36, `training ${b.train}d`, '#6b5636');
+  else if (b.hp < 60) tag(c, wx, wy - 36, 'hurt', '#8a3b24');
+  c.restore();
+}
+function propsFor(kind, tx, ty, list) {
+  const px = tx * TILE, py = ty * TILE;
+  if (kind === 'forest') { list.push(...trees(tx, ty)); return; }
+  if (kind === 'rock' && art('fx-pebbles')) {
+    if (hash(tx, ty, 13) < 0.3) return;
+    const rx = px + TILE * (0.25 + hash(tx, ty, 11) * 0.5), ry = py + TILE * (0.45 + hash(tx, ty, 14) * 0.45), hh = TILE * (0.34 + hash(tx, ty, 15) * 0.24);
+    const big = hash(tx, ty, 16) < 0.45 && art('lr-rocks');
+    list.push({ x: rx, foot: ry, fn: (c, m) => (big ? pieceW(c, 'lr-rocks', rx, ry, hh * 2.1, m, hash(tx, ty, 12) < 0.5) : piece(c, 'fx-pebbles', rx, ry, hh, m, hash(tx, ty, 12) < 0.5)) });
+  } else if (kind === 'rock') {
+    for (let i = 0; i < 3; i++) {
+      const rx = px + 8 + hash(tx, ty, i + 11) * (TILE - 16), ry = py + 8 + hash(tx, ty, i + 13) * (TILE - 16), r = 5 + hash(tx, ty, i) * 7;
+      list.push({ x: rx, foot: ry, fn: (c, m) => {
+        c.fillStyle = '#6f6a61'; c.beginPath(); c.ellipse(rx + 1, ry - r * 0.4, r, r * 0.75, 0, Math.PI, 0); c.fill();
+        c.fillStyle = m === 9 || m === 10 ? '#e8ecea' : '#aaa497'; c.beginPath(); c.ellipse(rx, ry - r * 0.5, r * 0.8, r * 0.6, 0, Math.PI, 0); c.fill();
+      } });
+    }
+  } else if (kind === 'hill') {
+    const hx = px + TILE / 2, hy = py + TILE * 0.7;
+    list.push({ x: hx, foot: hy, fn: (c, m) => {
+      const ht = groundTex('hill', tx, ty, m, G.inReach(S, tx, ty));
+      if (ht) {
+        c.beginPath(); c.ellipse(hx, hy, TILE * 0.62, 22, 0, Math.PI, 0);
+        ht.pat.setTransform(new DOMMatrix([TEXW / ht.size, 0, 0, TEXW / ht.size, 0, 0])); c.fillStyle = ht.pat; c.fill();
+        const sg = c.createLinearGradient(hx - TILE * 0.3, hy - 22, hx + TILE * 0.2, hy);
+        sg.addColorStop(0, 'rgba(255,245,215,.22)'); sg.addColorStop(0.55, 'rgba(0,0,0,0)'); sg.addColorStop(1, 'rgba(0,0,0,.28)');
+        c.fillStyle = sg; c.fill();
+        return;
+      }
+      const g = c.createLinearGradient(0, hy - 22, 0, hy);
+      g.addColorStop(0, shade(m === 9 || m === 10 ? '#dfe3de' : GRASS[m], 0.16)); g.addColorStop(1, shade(m === 9 || m === 10 ? '#cfd4cf' : GRASS[m], -0.08));
+      c.fillStyle = g; c.beginPath(); c.ellipse(hx, hy, TILE * 0.62, 22, 0, Math.PI, 0); c.fill();
+    } });
+  } else if (kind === 'grass') {
+    const gx = px + 10 + hash(tx, ty, 2) * (TILE - 20), gy = py + 10 + hash(tx, ty, 3) * (TILE - 20);
+    list.push({ x: gx, foot: gy, tuft: true, fn: (c, m) => {
+      if (m === 9 || m === 10) return;
+      c.strokeStyle = shade(GRASS[m], -0.3); c.lineWidth = 1.3;
+      c.beginPath(); c.moveTo(gx - 3, gy); c.lineTo(gx - 1, gy - 6); c.moveTo(gx, gy); c.lineTo(gx + 1, gy - 8); c.moveTo(gx + 3, gy); c.lineTo(gx + 4, gy - 5); c.stroke();
+    } });
+  }
+}
+function draw() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#1d140d'; ctx.fillRect(0, 0, W, H);
+  if (!S) return;
+  const m = month();
+  const vw = viewW();
+  const hz = horizon();
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, 0, vw, H); ctx.clip();
+  const farY = hz + HIGH * focal() / FAR;
+  const painted = !!art('lr-sky-' + G.SEASONS[m]);
+  sky(ctx, painted ? farY : hz, m);
+  // distant land below the horizon, fading into haze
+  const haze = SKY[m][1];
+  const far = ctx.createLinearGradient(0, hz, 0, H);
+  far.addColorStop(0, mix(haze, GRASS[m], 0.35)); far.addColorStop(0.25, shade(GRASS[m], -0.15)); far.addColorStop(1, shade(GRASS[m], -0.3));
+  ctx.fillStyle = far; ctx.fillRect(0, painted ? farY : hz, vw, H - (painted ? farY : hz));
+  // which ground to draw: rows from far to near, columns as wide as the view at that distance
+  const cy = camY();
+  const yFar = Math.floor((cy - FAR) / TILE), yNear = Math.floor((cy - NEAR) / TILE);
+  const props = [];
+  const k = G.keepOf(S);
+  for (let ty = yFar; ty <= yNear; ty++) {
+    const f = Math.max(NEAR, cy - (ty + 1) * TILE);
+    const half = (vw / 2) * f / focal() + TILE * 2;
+    const tx0 = Math.floor((cam.x - half) / TILE), tx1 = Math.ceil((cam.x + half) / TILE);
+    const fog = clamp((cy - ty * TILE - 500) / (FAR - 500), 0, 1);
+    for (let tx = tx0; tx <= tx1; tx++) {
+      const kind = G.tileAt(S, tx, ty) || 'wild';
+      const q = corners(tx * TILE, ty * TILE, (tx + 1) * TILE + 0.6, (ty + 1) * TILE + 0.6);
+      if (!q) continue;
+      const inside = kind !== 'wild' && G.inReach(S, tx, ty);
+      const gt = groundTex(kind, tx, ty, m, inside);
+      if (gt) {
+        quad(ctx, q);
+        if (q[0][2] > 0.14) fillTex(ctx, q, tx * TILE, (tx + 1) * TILE, gt); else { ctx.fillStyle = gt.solid; ctx.fill(); }
+        if (kind !== 'wild' && fog < 0.9) propsFor(kind, tx, ty, props);
+        else if (kind === 'wild' && hash(tx, ty, 4) < 0.35 && fog < 0.8) props.push(...trees(tx, ty).slice(0, 2));
+        continue;
+      }
+      let col = groundCol(kind, tx, ty, m);
+      if (kind !== 'wild' && G.withered(S, tx, ty)) col = mix(col.startsWith('#') ? col : rgbHex(col), '#76736c', 0.7);
+      if (!inside) col = mix(col.startsWith('#') ? col : rgbHex(col), '#1a120b', 0.32);
+      quad(ctx, q); ctx.fillStyle = col; ctx.fill();
+      if (kind === 'water' && q[0][2] > 0.35) {
+        ctx.strokeStyle = 'rgba(200,225,235,.35)'; ctx.lineWidth = 1;
+        const p = proj(tx * TILE + 10 + hash(tx, ty) * 20, ty * TILE + 22);
+        if (p) { ctx.beginPath(); ctx.moveTo(p[0] - 8 * p[2], p[1]); ctx.lineTo(p[0] + 8 * p[2], p[1]); ctx.stroke(); }
+      }
+      if (kind !== 'wild' && fog < 0.9) propsFor(kind, tx, ty, props);
+      else if (kind === 'wild' && hash(tx, ty, 4) < 0.35 && fog < 0.8) props.push(...trees(tx, ty).slice(0, 2));
+    }
+  }
+  // fields lie on the ground
+  for (const b of S.buildings) if (b.kind === 'field') fieldPersp(ctx, b, m, b.work > 0 ? 0.35 + 0.5 * (1 - b.work / b.workTotal) : 1);
+  fogWash(ctx, vw, haze);
+  // the border of the Reach, as a dashed ring on the ground
+  ctx.strokeStyle = 'rgba(245,236,214,.85)'; ctx.lineWidth = 2; ctx.setLineDash([9, 7]);
+  ctx.beginPath();
+  const R = (G.reachRadius(S) + 0.5) * TILE, kx = (k.x + 1) * TILE, ky = (k.y + 1) * TILE;
+  let pen = false;
+  for (let i = 0; i <= 96; i++) {
+    const a2 = (i / 96) * Math.PI * 2, p = proj(kx + Math.cos(a2) * R, ky + Math.sin(a2) * R);
+    if (!p) { pen = false; continue; }
+    if (pen) ctx.lineTo(p[0], p[1]); else { ctx.moveTo(p[0], p[1]); pen = true; }
+  }
+  ctx.stroke(); ctx.setLineDash([]);
+  // selection
+  if (sel) {
+    const b = G.buildingAt(S, sel.x, sel.y);
+    const x = b ? b.x : sel.x, y = b ? b.y : sel.y, n = b ? G.sizeOf(b.kind) : 1;
+    const q = corners(x * TILE + 1, y * TILE + 1, (x + n) * TILE - 1, (y + n) * TILE - 1);
+    if (q) { quad(ctx, q); ctx.strokeStyle = '#f0c35c'; ctx.lineWidth = 3; ctx.shadowColor = 'rgba(240,195,92,.8)'; ctx.shadowBlur = 8; ctx.stroke(); ctx.shadowBlur = 0; }
+  }
+  // upright things, far to near: trees, stones, hills, buildings
+  for (const b of S.buildings) {
+    if (b.kind === 'field') {
+      if (b.level > 0 && b.work <= 0 && BART.field[b.level]) props.push({ x: (b.x + 0.28) * TILE, foot: (b.y + 0.5) * TILE, fn: (c, mm) => pieceW(c, BART.field[b.level], (b.x + 0.28) * TILE, (b.y + 0.5) * TILE, TILE * 0.62, mm) });
+      if ((m === 6 || m === 7) && b.work <= 0) props.push({ x: (b.x + 0.7) * TILE, foot: (b.y + 0.8) * TILE, fn: () => pieceW(ctx, 'lr-stooks', (b.x + 0.7) * TILE, (b.y + 0.8) * TILE, TILE * 0.45) });
+      props.push({ x: (b.x + 0.5) * TILE, foot: (b.y + 1) * TILE, fn: (c) => (b.work > 0 ? bar(c, b) : pips(c, b)) }); continue;
+    }
+    const n = G.sizeOf(b.kind);
+    props.push({ x: (b.x + n / 2) * TILE, foot: (b.y + n) * TILE, fn: (c, mm) => { if (b.work > 0) drawSite(c, b, mm); else drawBuilding(c, b.kind, b.level, b.x * TILE, b.y * TILE, mm); if (b.work <= 0 || b.level > 0) drawHero(c, b); pips(c, b); } });
+  }
+  if (S.feastWeeks > 0) { const fx = (k.x + 1.9) * TILE, fy = (k.y + 2.35) * TILE; props.push({ x: fx, foot: fy, fn: (c, mm) => pieceW(c, 'lr-feast', fx, fy, TILE * 0.95, mm) }); }
+  unitProps(props);
+  props.sort((p, q) => p.foot - q.foot);
+  for (const it of props) {
+    if (it.tuft && (camY() - it.foot > 800 || camY() - it.foot < 150)) continue;
+    if (upright(ctx, it.x, it.foot)) it.fn(ctx, m);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  // haze along the horizon
+  const hy = painted ? farY : hz;
+  const hg = ctx.createLinearGradient(0, hy - 6, 0, hy + 60);
+  hg.addColorStop(0, haze + '00'); hg.addColorStop(0.15, haze + (painted ? '66' : 'aa')); hg.addColorStop(1, haze + '00');
+  ctx.fillStyle = hg; ctx.fillRect(0, hy - 6, vw, 66);
+  ctx.restore();
+  // a soft vignette over the view
+  const g = ctx.createRadialGradient(vw / 2, H / 2, Math.min(vw, H) * 0.4, vw / 2, H / 2, Math.max(vw, H) * 0.8);
+  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(10,6,3,.5)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, vw, H);
+  if (paused && !cardOpen) {
+    ctx.fillStyle = 'rgba(20,12,6,.35)'; ctx.fillRect(0, 0, vw, H);
+    ctx.font = '400 34px Fell, Georgia, serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#f5ecd6';
+    ctx.shadowColor = 'rgba(0,0,0,.7)'; ctx.shadowBlur = 8; ctx.fillText('Paused', vw / 2, midY()); ctx.shadowBlur = 0;
+  }
+  drawMini();
+}
+function rgbHex(rgb) { const m = rgb.match(/\d+/g).map(Number); return '#' + m.slice(0, 3).map((v) => v.toString(16).padStart(2, '0')).join(''); }
+
+// Hero portraits and figures, from the Wellon art kit (the same art as Defend the Realm).
+const HIMG = {};
+for (const h of G.HERO_ORDER) for (const k of ['pt', 'fg']) { const im = new Image(); im.src = `art/${k}-${h}.webp`; im.onload = () => { dirty = true; }; HIMG[k + h] = im; }
+// Painted pieces from the Wellon art kit, where the kit already has them. Each has a snowy copy made once, for winter.
+const ART = {};
+for (const n of ['hs-pine', 'hs-pine2', 'fx-pebbles', 'fx-tuft', 'fg-militia', 'fg-processed', 'fg-auger', 'hs-cottage1', 'hs-cottage2',
+  'lr-gr-grass', 'lr-gr-hill', 'lr-gr-rock', 'lr-gr-wither', 'lr-sky-spring', 'lr-sky-summer', 'lr-sky-autumn', 'lr-sky-winter',
+  'lr-longhouse', 'lr-granary', 'lr-granary2', 'lr-granary3', 'lr-woodcut', 'lr-woodcut2', 'lr-woodcut3', 'lr-quarry', 'lr-quarry2', 'lr-quarry3',
+  'lr-counting', 'lr-counting2', 'lr-counting3', 'lr-market', 'lr-market2', 'lr-market3', 'lr-keep', 'lr-farm', 'lr-farm2', 'lr-forge', 'lr-forge2', 'lr-forge3',
+  'lr-dock', 'lr-dock2', 'lr-dock3', 'lr-roofs', 'lr-roofs2', 'lr-roofs3', 'lr-hall', 'lr-hall2', 'lr-hall3', 'lr-site', 'lr-eyrie', 'lr-eyrie2',
+  'lr-auger-fly', 'lr-auger-fly2', 'lr-scaffold', 'lr-deadpine', 'lr-deadtree', 'lr-snowpine', 'lr-rocks', 'lr-banner-blue', 'lr-banner-red', 'lr-banner-green',
+  'lr-feast', 'lr-stooks']) { const im = new Image(); im.src = `art/${n}.webp`; im.onload = () => { dirty = true; }; ART[n] = im; }
+const art = (n) => { const im = ART[n]; return im && im.complete && im.naturalWidth ? im : null; };
+const SNOWY = {};
+function snowy(n) {
+  if (SNOWY[n]) return SNOWY[n];
+  const im = art(n); if (!im) return null;
+  const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+  const x = c.getContext('2d'); x.drawImage(im, 0, 0);
+  x.globalCompositeOperation = 'source-atop';
+  const g = x.createLinearGradient(0, 0, 0, c.height * 0.75);
+  g.addColorStop(0, 'rgba(250,252,252,.8)'); g.addColorStop(0.55, 'rgba(240,246,248,.45)'); g.addColorStop(1, 'rgba(240,246,248,0)');
+  x.fillStyle = g; x.fillRect(0, 0, c.width, c.height);
+  SNOWY[n] = c; return c;
+}
+const isSnow = (m) => m === 9 || m === 10;
+// Draws a piece standing with its foot at (fx, fy), h tall in world units.
+function piece(c, n, fx, fy, h, m, flip) {
+  const im = (m != null && isSnow(m) && snowy(n)) || art(n);
+  if (!im) return false;
+  const w = h * (im.naturalWidth || im.width) / (im.naturalHeight || im.height);
+  if (flip) { c.save(); c.translate(fx, 0); c.scale(-1, 1); c.drawImage(im, -w / 2, fy - h, w, h); c.restore(); }
+  else c.drawImage(im, fx - w / 2, fy - h, w, h);
+  return true;
+}
+// Draws a piece w wide (world units), its foot at (fx, fy).
+function pieceW(c, n, fx, fy, w, m, flip) {
+  const im = art(n); if (!im) return false;
+  return piece(c, n, fx, fy, w * im.naturalHeight / im.naturalWidth, m, flip);
+}
+// Eric's painted buildings, by kind and level.
+const BART = {
+  keep: ['lr-keep'], cottage: ['hs-cottage1', 'hs-cottage2', 'lr-longhouse'], field: [null, 'lr-farm', 'lr-farm2'],
+  granary: ['lr-granary', 'lr-granary2', 'lr-granary3'], woodcut: ['lr-woodcut', 'lr-woodcut2', 'lr-woodcut3'], quarry: ['lr-quarry', 'lr-quarry2', 'lr-quarry3'],
+  counting: ['lr-counting', 'lr-counting2', 'lr-counting3'], market: ['lr-market', 'lr-market2', 'lr-market3'], forge: ['lr-forge', 'lr-forge2', 'lr-forge3'],
+  dock: ['lr-dock', 'lr-dock2', 'lr-dock3'], roofs: ['lr-roofs', 'lr-roofs2', 'lr-roofs3'], hall: ['lr-hall', 'lr-hall2', 'lr-hall3'],
+};
+function paintedBuilding(c, kind, level, px, py, m) {
+  const n = BART[kind] && BART[kind][level];
+  if (!n || kind === 'field') return false;
+  const sz = G.sizeOf(kind);
+  const w = kind === 'keep' ? TILE * 2.15 : TILE * [1.2, 1.3, 1.4][level];
+  return pieceW(c, n, px + TILE * sz / 2, py + TILE * sz + 3, w, m);
+}
+const heroImg = (h) => { const im = document.createElement('img'); im.src = `art/pt-${h}.webp`; im.alt = G.HEROES[h].name; im.className = 'hpt'; return im; };
+
+// A building drawn small, for the build menu.
+function iconFor(kind, level = 0) {
+  const c = document.createElement('canvas');
+  const s = Math.min(3, window.devicePixelRatio || 1);
+  c.width = 46 * s; c.height = 40 * s;
+  const x = c.getContext('2d');
+  x.scale(s, s);
+  const z = 40 / (TILE * (G.sizeOf(kind)));
+  x.translate(3, 0); x.scale(z, z);
+  const m = month();
+  if (kind === 'woodcut' && !art('lr-woodcut')) drawTile(x, 0, 0, 'grass', m);
+  drawBuilding(x, kind, level, 0, 0, m);
+  if (kind === 'field' && level > 0) pieceW(x, BART.field[level], TILE * 0.5, TILE * 0.95, TILE * 0.9, m);
+  return c;
+}
+
+// ---------- the top bar ----------
+const last = {};
+function setChip(id, val, extra, cls) {
+  const c = $(id);
+  const b = c.querySelector('b'), sm = c.querySelector('small');
+  const v = fmt(val);
+  if (last[id] !== undefined && last[id] !== v) { c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump'); }
+  last[id] = v;
+  b.textContent = v;
+  if (sm) sm.textContent = extra || '';
+  c.className = 'chip' + (cls ? ' ' + cls : '');
+}
+function hud() {
+  if (!S) return;
+  panel();
+  $('month').textContent = G.MONTHS[month()];
+  $('dayline').textContent = `day ${G.dayOfMonth(S)} · year ${S.year}`;
+  const cap = G.store(S), beds = G.beds(S);
+  const f = G.foodLasts(S);
+  const cc = G.chest(S);
+  setChip('c-crowns', S.crowns, '', S.crowns >= cc ? 'warn' : '');
+  setChip('c-stone', S.stone);
+  setChip('c-grain', S.grain, '/' + fmt(cap), S.grain <= 0 ? 'bad' : !f.enough && G.weeksOfFood(S) < 6 ? 'warn' : S.grain >= cap ? 'warn' : '');
+  setChip('c-timber', S.timber);
+  setChip('c-people', S.people, '/' + beds, S.people >= beds ? 'warn' : '');
+  setChip('c-mood', S.mood, '%', S.mood < 30 ? 'bad' : S.mood < 45 ? 'warn' : '');
+  const fc = $('forecast');
+  if (f.enough) { fc.textContent = winter() ? 'Grain feeds everyone to next Longlight. Folk eat more in winter.' : 'Grain feeds everyone to next Longlight.'; fc.className = ''; }
+  else {
+    const d = f.dayOut % G.DAYS_PER_YEAR;
+    const mo = G.MONTHS[Math.floor(d / G.DAYS_PER_MONTH)];
+    fc.textContent = f.weeks <= 1 ? 'The stores are nearly empty.' : `At this rate the grain runs out in ${mo}, in ${f.weeks} weeks.`;
+    fc.className = f.weeks < 8 ? 'bad' : '';
+  }
+}
+
+// ---------- happenings ----------
+function toast(text, kind, hero) {
+  const box = $('toasts');
+  const t = el('div', 'toast ' + (kind || ''));
+  if (hero) { t.append(heroImg(hero)); t.append(el('span', null, text)); } else t.textContent = text;
+  box.append(t);
+  while (box.children.length > 3) box.firstChild.remove();
+  setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 700); }, 4200);
+}
+function readLog() {
+  if (!S) return;
+  const L = S.log;
+  // the log is trimmed to its last 40, so track by a running count
+  const total = (S.logCount || 0);
+  let best = null, spoken = null;
+  for (let i = Math.max(0, L.length - (total - seenLog)); i < L.length; i++) if (i >= 0) {
+    toast(L[i].text, L[i].kind, L[i].hero);
+    if (L[i].sfx && (!best || SFX_RANK.indexOf(L[i].sfx) < SFX_RANK.indexOf(best))) best = L[i].sfx;
+    if (L[i].voice) spoken = L[i].voice;
+  }
+  seenLog = total;
+  // one sound for the batch, the weightiest; a hero's line is heard when no card holds the screen
+  if (best) Snd.play(best);
+  if (spoken && !cardOpen && !Snd.speaking()) Snd.voice(spoken);
+}
+// When several things happen at once, the first of these that happened is heard.
+const SFX_RANK = ['lost', 'won', 'title', 'eyrie', 'raid', 'alarm', 'defeat', 'victory', 'herocame', 'harvest', 'feast', 'wither', 'winter', 'season', 'horn', 'muster', 'settlers', 'built', 'coin', 'creak', 'sad'];
+// Count log entries as they are added (the sim pushes to S.log).
+function watchLog() {
+  const push = S.log.push.bind(S.log);
+  S.logCount = S.logCount || S.log.length;
+  seenLog = S.logCount;
+  S.log.push = (...a) => { S.logCount = (S.logCount || 0) + a.length; return push(...a); };
+}
+
+// ---------- the menu beside a tile ----------
+const pop = $('pop');
+let popFor = null; // {x, y}
+function closePop() { pop.hidden = true; popFor = null; popUnit = null; popPin = null; camGoal = null; sel = null; demolishArm = 0; dirty = true; document.body.classList.remove('popped'); }
+function header(title, lv) {
+  const h = el('div', 'ph');
+  const x = el('button', 'x'); x.setAttribute('aria-label', 'Close'); x.addEventListener('click', closePop);
+  h.append(x, el('h3', null, title));
+  if (lv) h.append(el('span', 'lv', lv));
+  return h;
+}
+function costLine(cost, short) {
+  const d = el('span', 'cost');
+  const c = el('span', short && S.crowns < cost.crowns ? 'short' : null);
+  const im = document.createElement('img'); im.src = 'art/ic-crown.webp'; im.alt = 'crowns';
+  c.append(im, ' ' + cost.crowns);
+  d.append(c);
+  if (cost.timber) { const t = el('span', short && S.timber < cost.timber ? 'short' : null); t.append(el('i', 'ico timber'), ' ' + cost.timber); d.append(t); }
+  if (cost.stone) { const t = el('span', short && S.stone < cost.stone ? 'short' : null); t.append(el('i', 'ico stone'), ' ' + cost.stone); d.append(t); }
+  return d;
+}
+function stat(label, value) { const s = el('div', 'stat'); s.append(el('span', null, label), el('b', null, value)); return s; }
+
+function showPop(cls, nodes) {
+  if (pop.className !== cls) popPin = null;
+  pop.className = cls;
+  pop.replaceChildren(...nodes);
+  pop.hidden = false;
+  document.body.classList.add('popped');
+  placePop();
+}
+// Where the thing a dialog belongs to sits on screen: { l, r, t, b, wx, wy } (wx, wy its foot on the ground).
+function targetBox() {
+  const u = popUnit && unitOf(popUnit);
+  if (u) {
+    const [wx, wy] = popUnit.type === 'eyrie' ? [(u.x + 0.5) * TILE, (u.y + 1) * TILE - 4] : lerp(u);
+    const p = proj(wx, wy); if (!p) return null;
+    const h = (popUnit.type === 'eyrie' ? 56 : 44) * p[2];
+    return { l: p[0] - 24 * p[2], r: p[0] + 24 * p[2], t: p[1] - h, b: p[1] + 4 * p[2], wx, wy };
+  }
+  if (!popFor) return null;
+  const b = G.buildingAt(S, popFor.x, popFor.y);
+  const n = b ? G.sizeOf(b.kind) : 1, tx = b ? b.x : popFor.x, ty = b ? b.y : popFor.y;
+  const q = corners(tx * TILE, ty * TILE, (tx + n) * TILE, (ty + n) * TILE);
+  if (!q) return null;
+  const l = Math.min(q[0][0], q[3][0]), r = Math.max(q[1][0], q[2][0]), bt = q[3][1];
+  const t = b && b.kind !== 'field' ? bt - n * TILE * 1.05 * q[3][2] : q[0][1];
+  return { l, r, t, b: bt, wx: (tx + n / 2) * TILE, wy: (ty + n) * TILE };
+}
+const overlaps = (a, b, m = 6) => a.l < b.r + m && a.r > b.l - m && a.t < b.b + m && a.b > b.t - m;
+let popPin = null; // a dialog with no room beside its plot stays put, and the land moves out from under it
+let camGoal = null;
+function placePop() {
+  if (pop.hidden || (!popFor && !popUnit) || !S) return;
+  const pw = pop.offsetWidth || 272, ph = pop.offsetHeight || 300;
+  const top = topBand() + 4, bottom = short() || side ? H - 6 : H - botBand();
+  const VW = viewW();
+  const set = (x, y) => { pop.style.left = Math.round(x) + 'px'; pop.style.top = Math.round(y) + 'px'; };
+  if (popPin) { set(popPin.x, popPin.y); return; }
+  if (camGoal && camGoal.then) { set(clamp(VW / 2 - pw / 2, 6, VW - pw - 6), top); return; }
+  const tb = targetBox();
+  const landTop0 = Math.max(top, horizon() + 30), landBot0 = (short() || side ? H : H - botBand()) - 8;
+  if (!tb || tb.b > landBot0 || tb.t < landTop0 - 20 || tb.r < 6 || tb.l > VW - 6) {
+    // first bring it into view, then find the dialog a place (when the land stops moving)
+    if (!(drag && drag.moved) && !camGoal) {
+      const fp = popUnit && unitOf(popUnit);
+      const wx = tb ? tb.wx : fp ? fp.x * TILE : (popFor.x + 0.5) * TILE, wy = tb ? tb.wy : fp ? fp.y * TILE : (popFor.y + 1) * TILE;
+      const [gx, gy] = toWorld(VW / 2, (landTop0 + landBot0) / 2 + 40);
+      camGoal = { x: cam.x + (wx - gx), y: cam.y + (wy - gy), then: true };
+    }
+    if (camGoal && camGoal.then) { set(clamp(VW / 2 - pw / 2, 6, VW - pw - 6), top); return; }
+    if (!tb) { pop.style.left = '-9999px'; return; }
+  }
+  // beside the plot, if it fits on the land
+  const yb = clamp((tb.t + tb.b) / 2 - ph / 2, top, Math.max(top, bottom - ph));
+  for (const x of [tb.r + 12, tb.l - 12 - pw]) {
+    if (x < 6 || x + pw > VW - 6) continue;
+    if (!overlaps({ l: x, r: x + pw, t: yb, b: yb + ph }, tb)) { set(x, yb); return; }
+  }
+  // otherwise pin it where it leaves the most open land, and move the land so the plot shows there
+  const W2 = side ? W : VW; // on wide screens the dialog may cover the side panel instead of the land
+  const cands = [
+    { x: W2 - pw - 6, y: clamp(top, top, bottom - ph) }, // right edge
+    { x: 6, y: clamp(top, top, bottom - ph) }, // left edge
+    { x: clamp(VW / 2 - pw / 2, 6, VW - pw - 6), y: top }, // top
+    { x: clamp(VW / 2 - pw / 2, 6, VW - pw - 6), y: Math.max(top, bottom - ph) }, // bottom
+  ];
+  const landTop = Math.max(top, horizon() + 30), landBot = (short() || side ? H : H - botBand()) - 8;
+  let best = null;
+  for (const c of cands) {
+    const rects = [
+      { l: 6, r: Math.min(VW, c.x) - 8, t: landTop, b: landBot }, // left of it
+      { l: Math.max(0, c.x + pw) + 8, r: VW - 6, t: landTop, b: landBot }, // right of it
+      { l: 6, r: VW - 6, t: landTop, b: c.y - 8 }, // above it
+      { l: 6, r: VW - 6, t: c.y + ph + 8, b: landBot }, // below it
+    ];
+    for (const r of rects) {
+      const w = r.r - r.l, h = r.b - r.t;
+      if (w < (tb.r - tb.l) + 10 || h < (tb.b - tb.t) + 10) continue;
+      const score = Math.min(w, 400) * Math.min(h, 400);
+      if (!best || score > best.score) best = { c, r, score };
+    }
+  }
+  if (!best) { set(cands[2].x, cands[2].y); return; }
+  popPin = { x: best.c.x, y: best.c.y, tries: 0 };
+  set(popPin.x, popPin.y);
+  aimAt(tb, best.r);
+}
+// Move the land so the plot's box sits inside the open rectangle r.
+function aimAt(tb, r) {
+  if (popPin) popPin.r = r;
+  if (tb.l >= r.l && tb.r <= r.r && tb.t >= r.t && tb.b <= r.b) return;
+  if (drag && drag.moved) return;
+  // the plot's foot goes a little below the middle of the open land, so the building above it shows too
+  const dx = (r.l + r.r) / 2, dy = r.b - 6;
+  const [gx, gy] = toWorld(dx, dy);
+  camGoal = { x: cam.x + (tb.wx - gx), y: cam.y + (tb.wy - gy) };
+}
+
+function openPop(x, y) {
+  Snd.play('tap');
+  popFor = { x, y }; sel = { x, y }; popUnit = null; popPin = null; dirty = true;
+  renderPop();
+}
+const unitOf = (u) => (u.type === 'band' ? S.bands.find((b) => b.id === u.id) : u.type === 'foe' ? S.foes.find((f) => f.id === u.id) : S.eyries.find((e) => e.id === u.id));
+function openUnit(type, id) { popUnit = { type, id }; popFor = null; sel = null; popPin = null; dirty = true; renderPop(); }
+function renderPop() {
+  if (popUnit && S) {
+    const u = unitOf(popUnit);
+    if (!u) { closePop(); return; }
+    return popUnit.type === 'band' ? bandPop(u) : popUnit.type === 'foe' ? foePop(u) : eyriePop(u);
+  }
+  if (!popFor || !S) return;
+  const { x, y } = popFor;
+  const b = G.buildingAt(S, x, y);
+  if (b && b.kind === 'keep') return keepPop(b);
+  if (b) return buildingPop(b);
+  const t = G.tileAt(S, x, y);
+  const canSome = G.BUILD_ORDER.some((k) => G.BUILDINGS[k].on.includes(t));
+  if (canSome && G.inReach(S, x, y)) return buildPop(x, y);
+  return landPop(x, y, t);
+}
+
+function whatItDoes(kind, L) {
+  return kind === 'field' ? `${L.grain} grain a week at harvest` : kind === 'cottage' ? `${L.beds} beds` : kind === 'granary' ? `Holds ${L.store} grain`
+    : kind === 'woodcut' ? `${L.timber} timber a week` : kind === 'quarry' ? `${L.stone} stone a week` : kind === 'counting' ? `Holds ${fmt(L.chest)} crowns more`
+    : kind === 'market' ? `Tithe up by ${Math.round(L.trade * 100)} in 100`
+    : kind === 'forge' ? `Tools: ${Math.round(L.tools * 100)} in 100 more from fields, woodcutters and quarries` : kind === 'dock' ? `${L.sea} crowns a week from trade`
+    : kind === 'roofs' ? `The Reach reaches ${L.watch} further` : kind === 'hall' ? `Folk gladder by ${L.song}; settlers come faster` : '';
+}
+function shortWhat(kind, L) {
+  return kind === 'field' ? `Harvest: ${L.grain} a week` : kind === 'cottage' ? `${L.beds} beds` : kind === 'granary' ? `Holds ${L.store}`
+    : kind === 'woodcut' ? `${L.timber} timber a week` : kind === 'quarry' ? `${L.stone} stone a week` : kind === 'counting' ? `Holds ${L.chest} more`
+    : kind === 'market' ? 'More tithe' : G.BUILDINGS[kind].quarter ? `${G.HEROES[G.BUILDINGS[kind].hero].name} settles here` : '';
+}
+let buildTab = 'b';
+function buildPop(x, y) {
+  const tabs = el('div', 'seg tabs');
+  const settled = G.QUARTER_ORDER.filter((k) => S.buildings.some((b) => b.kind === k)).length;
+  for (const [k, name] of [['b', 'Buildings'], ['q', `Quarters ${settled}/4`]]) {
+    const t = el('button', buildTab === k ? 'on' : null, name);
+    t.addEventListener('click', () => { buildTab = k; renderPop(); });
+    tabs.append(t);
+  }
+  const quarters = buildTab === 'q';
+  const grid = el('div', quarters ? 'opts q' : 'opts');
+  for (const kind of quarters ? G.QUARTER_ORDER : G.BUILD_ORDER) {
+    const def = G.BUILDINGS[kind], L = def.levels[0];
+    const why = G.whyNot(S, kind, x, y);
+    const afford = G.canAfford(S, L.cost);
+    const o = el('button', 'opt');
+    o.append(quarters ? heroImg(def.hero) : iconFor(kind), el('span', 'on', def.name), costLine(L.cost, true));
+    let note = why;
+    if (!note && !afford) {
+      const nc = L.cost.crowns - S.crowns, nt = L.cost.timber - S.timber;
+      note = nc > 0 ? `Needs ${Math.ceil(nc)} more crowns.` : nt > 0 ? `Needs ${Math.ceil(nt)} more timber.` : `Needs ${Math.ceil((L.cost.stone || 0) - S.stone)} more stone.`;
+    }
+    if (!note) note = shortWhat(kind, L);
+    const w = el('span', 'why', note);
+    if (!why && afford) w.style.color = '#4a3a26';
+    o.append(w);
+    o.disabled = !!why || !afford;
+    o.addEventListener('click', () => {
+      const nb = G.build(S, kind, x, y);
+      if (!nb) return;
+      Snd.play('build');
+      toast(def.quarter ? `Work begins on the ${def.name.toLowerCase()}. ${G.HEROES[def.hero].name} comes when it is done.` : `Work begins on a ${def.name.toLowerCase()}.`, 'info');
+      coachNext('built');
+      save(); dirty = true; hud(); renderPop();
+    });
+    grid.append(o);
+  }
+  const body = el('div', 'body');
+  body.append(tabs, grid);
+  showPop('build', [header('Build here', G.TERRAIN[G.tileAt(S, x, y)].name), body]);
+}
+
+function buildingPop(b) {
+  const def = G.BUILDINGS[b.kind], L = def.levels[b.level], next = def.levels[b.level + 1];
+  const busy = b.work > 0;
+  const live = busy && b.level > 0 ? def.levels[b.level - 1] : busy ? null : L;
+  const st = G.staffing(S);
+  const stats = el('div', 'stats');
+  const crew = live && live.jobs ? `${Math.round(live.jobs * st)} of ${live.jobs}` : null;
+  if (b.kind === 'field') {
+    stats.append(stat('Workers', crew || 'None yet'), stat('At harvest', live ? `${Math.round(live.grain * st)} a week` : 'Not planted'));
+    const m = month();
+    const now = G.HARVEST_MONTHS.includes(m) ? 'Harvest' : G.EARLY_MONTHS.includes(m) ? 'Early crops' : m < 2 ? 'Planting' : m >= 9 ? 'Under snow' : 'Stubble';
+    stats.append(stat('Now', now), stat(next ? `As a ${next.name.toLowerCase()}` : 'Fully upgraded', next ? `${next.grain} a week` : `${L.grain} a week`));
+  } else if (b.kind === 'cottage') {
+    stats.append(stat('Beds', live ? String(live.beds) : 'None yet'), stat('Folk in the Reach', `${S.people} of ${G.beds(S)}`));
+    stats.append(stat(next ? `As a ${next.name.toLowerCase()}` : 'Fully upgraded', next ? `${next.beds} beds` : `${L.beds} beds`), stat('Settlers', S.people >= G.beds(S) ? 'Need beds' : 'Welcome'));
+  } else if (b.kind === 'granary') {
+    stats.append(stat('Holds', live ? `${live.store} grain` : 'Nothing yet'), stat('Workers', crew || 'None yet'));
+    stats.append(stat(next ? `As a ${next.name.toLowerCase()}` : 'Fully upgraded', next ? `${next.store} grain` : `${L.store} grain`), stat('Stores', `${fmt(S.grain)} of ${fmt(G.store(S))}`));
+  } else if (b.kind === 'woodcut') {
+    stats.append(stat('Workers', crew || 'None yet'), stat('Timber', live ? `${Math.round(live.timber * st * (winter() ? 0.5 : 1))} a week` : 'None yet'));
+    stats.append(stat(next ? `As a ${next.name.toLowerCase()}` : 'Fully upgraded', next ? `${next.timber} a week` : `${L.timber} a week`), stat('In winter', 'Half as much'));
+  }
+  else if (b.kind === 'quarry') {
+    stats.append(stat('Workers', crew || 'None yet'), stat('Stone', live ? `${Math.round(live.stone * st * (winter() ? 0.5 : 1) * G.fitness(b))} a week` : 'None yet'));
+    stats.append(stat(next ? `As a ${next.name.toLowerCase()}` : 'Fully upgraded', next ? `${next.stone} a week` : `${L.stone} a week`), stat('Upkeep', live && live.upkeep ? `${live.upkeep} crown a week` : 'None'));
+  } else if (b.kind === 'counting') {
+    stats.append(stat('Holds', live ? `${fmt(live.chest)} crowns` : 'Nothing yet'), stat('Chest', `${fmt(S.crowns)} of ${fmt(G.chest(S))}`));
+    stats.append(stat(next ? `As a ${next.name.toLowerCase()}` : 'Fully upgraded', next ? `${fmt(next.chest)} crowns` : `${fmt(L.chest)} crowns`), stat('Upkeep', live && live.upkeep ? `${live.upkeep} a week` : 'None'));
+  } else if (b.kind === 'market') {
+    stats.append(stat('Tithe', live ? `Up ${Math.round(live.trade * 100 * G.fitness(b))} in 100` : 'Not open yet'), stat('Folk', live ? `Gladder by ${live.mood}` : 'Not open yet'));
+    stats.append(stat(next ? `As a ${next.name.toLowerCase()}` : 'Fully upgraded', next ? `Up ${Math.round(next.trade * 100)} in 100` : `Up ${Math.round(L.trade * 100)} in 100`), stat('Upkeep', live && live.upkeep ? `${live.upkeep} a week` : 'None'));
+  }
+  else if (def.quarter) {
+    const nowTxt = (l) => b.kind === 'forge' ? `+${Math.round(l.tools * 100)} in 100` : b.kind === 'dock' ? `${l.sea} a week` : b.kind === 'roofs' ? `+${l.watch} tiles` : `Gladder by ${l.song}`;
+    const what = b.kind === 'forge' ? 'Tools' : b.kind === 'dock' ? 'Trade' : b.kind === 'roofs' ? 'Reach' : 'Song';
+    stats.append(stat(what, live ? nowTxt(live) : 'Not yet'), stat(next ? `As ${next.name.toLowerCase()}` : 'Fully upgraded', next ? nowTxt(next) : nowTxt(L)));
+    stats.append(stat('Workers', crew || 'None yet'), stat('Upkeep', live && live.upkeep ? `${live.upkeep} a week` : 'None'));
+  }
+  const body = el('div', 'body');
+  if (def.quarter) {
+    const h = def.hero, H = G.HEROES[h];
+    const strip = el('div', 'hstrip');
+    const tx = el('div', 'ht');
+    tx.append(el('b', null, H.name), el('span', null, S.heroes[h] ? H.role : `Comes when the ${def.name.toLowerCase()} is built`));
+    const q = el('q', null, S.heroes[h] ? (b.level > 0 && !busy ? H.up[b.level - 1] : H.arrive) : def.blurb);
+    tx.append(q);
+    strip.append(heroImg(h), tx);
+    body.append(strip);
+  }
+  body.append(stats);
+  if (def.quarter) { /* the hero's strip says what it is */ }
+  else if (!busy && b.cond < 100 && live && live.upkeep) {
+    body.append(el('p', 'blurb warnb', b.cond <= 0 ? 'In disrepair: it does nothing until upkeep is paid again.' : b.cond < 50 ? `Worn (${Math.round(b.cond)} in 100): it works at half until upkeep is paid.` : `Wearing (${Math.round(b.cond)} in 100). Paid upkeep mends it.`));
+  } else if (busy) {
+    const p = el('div', 'prog'); const i = el('i'); i.style.width = Math.round((1 - b.work / b.workTotal) * 100) + '%'; p.append(i);
+    body.append(p, el('p', 'blurb', b.level ? `Work on the ${L.name.toLowerCase()} is under way. It still does its old job meanwhile.` : `Being built. ${def.blurb}`));
+  } else body.append(el('p', 'blurb', L.upkeep ? `${def.blurb} Upkeep: ${L.upkeep} crown${L.upkeep > 1 ? 's' : ''} a week.` : def.blurb));
+  const acts = el('div', 'acts');
+  const up = el('button', 'gb');
+  if (!next) { up.append('Fully upgraded'); up.disabled = true; }
+  else {
+    up.append(`Upgrade to ${next.name.toLowerCase()}`);
+    const sm = el('small'); sm.append(costLine(next.cost, true)); up.append(sm);
+    up.disabled = busy || !G.canAfford(S, next.cost);
+    if (busy) { up.replaceChildren('Work under way'); }
+  }
+  up.addEventListener('click', () => { if (G.upgrade(S, b)) { Snd.play('upgrade'); toast(`Work begins on the ${next.name.toLowerCase()}.`, 'info'); save(); dirty = true; hud(); renderPop(); } });
+  const de = el('button', 'bb', demolishArm === b.id && performance.now() < demolishAt ? 'Tap again' : 'Demolish');
+  de.addEventListener('click', () => {
+    if (demolishArm === b.id && performance.now() < demolishAt) {
+      const r = G.refundOf(b);
+      G.demolish(S, b); Snd.play('pulldown'); toast(`Demolished. ${r.crowns} crowns${r.timber ? ` and ${r.timber} timber` : ''} back.`, 'info');
+      demolishArm = 0; save(); hud(); renderPop(); dirty = true;
+    } else { demolishArm = b.id; demolishAt = performance.now() + 2500; renderPop(); setTimeout(() => { if (popFor) renderPop(); }, 2600); }
+  });
+  acts.append(up, de);
+  body.append(acts);
+  const lv = `Level ${b.level + 1} of ${def.levels.length}`;
+  if (def.quarter && !busy && b.cond < 50) { const w = el('p', 'blurb warnb', b.cond <= 0 ? 'In disrepair: it does nothing until upkeep is paid.' : 'Worn: it works at half until upkeep is paid.'); body.insertBefore(w, acts); }
+  showPop(def.quarter ? 'bld qtr' : 'bld', [header(L.name, busy && b.level === 0 ? 'Being built' : busy ? 'Upgrading' : lv), body]);
+}
+
+function keepPop() {
+  const stats = el('div', 'stats');
+  const lasts = G.foodLasts(S);
+  stats.append(stat('Folk', `${S.people} of ${G.beds(S)} beds`), stat('Content', `${Math.round(S.mood)}%`));
+  stats.append(stat('Idle hands', String(G.idle(S))), stat('Grain lasts', lasts.enough ? 'To Longlight' : `${lasts.weeks} weeks`));
+  const body = el('div', 'body');
+  body.append(stats, el('div', 'segl', 'Tithe each Restday'));
+  const seg = el('div', 'seg');
+  for (const k of Object.keys(G.TAX)) {
+    const b = el('button', S.tax === k ? 'on' : null, G.TAX[k].name);
+    b.addEventListener('click', () => { S.tax = k; save(); renderPop(); hud(); });
+    seg.append(b);
+  }
+  const perWeek = Math.round(S.people * G.TAX[S.tax].perHead * (0.6 + S.mood / 250) * (1 + G.trade(S).trade));
+  body.append(seg, el('p', 'blurb kb', `${G.TAX[S.tax].blurb} About ${perWeek} crowns a week; upkeep ${G.upkeepDue(S)}.`));
+  const acts = el('div', 'acts');
+  const fc = G.feastCost(S), why = G.feastWhyNot(S);
+  const fb = el('button', 'gb');
+  fb.append(S.feastWeeks > 0 ? 'Feasting' : 'Hold a feast');
+  const sm = el('small'); sm.append(why && S.feastWeeks <= 0 ? why : costLine({ crowns: fc.crowns, timber: 0 }, true), why ? '' : ` \u00b7 ${fc.grain} grain`); fb.append(sm);
+  fb.disabled = !!why;
+  fb.addEventListener('click', () => { if (G.feast(S)) { readLog(); save(); hud(); renderPop(); dirty = true; } });
+  const mwhy = G.musterWhyNot(S);
+  const mb = el('button', 'gb', 'Muster');
+  const ms = el('small'); ms.append(mwhy || costLine({ crowns: G.BAND.cost, timber: 0 }, true), mwhy ? '' : ` \u00b7 ${G.BAND.men} folk`); mb.append(ms);
+  mb.disabled = !!mwhy;
+  mb.addEventListener('click', () => { const b = G.muster(S); if (b) { readLog(); save(); hud(); renderPop(); dirty = true; } });
+  acts.append(fb, mb);
+  body.append(acts);
+  showPop('keep', [header('The keep', G.TITLES[S.title].name), body]);
+}
+
+const bandOrders = (b) => {
+  if (b.train > 0) return `Training, ${b.train} days`;
+  if (b.goal && b.goal.kind === 'eyrie') return 'To the eyrie';
+  if (b.goal && b.goal.kind === 'foe') { const f = S.foes.find((o) => o.id === b.goal.id); return f && f.kind === 'augers' ? 'Meeting the flock' : 'After the wanderers'; }
+  if (b.tx != null) { const k = G.keepOf(S); return Math.hypot(b.tx - k.x - 1, b.ty - k.y - 2.2) < 0.5 ? 'Going home' : 'Marching'; }
+  return 'Standing guard';
+};
+function bandPop(b) {
+  const stats = el('div', 'stats');
+  stats.append(stat('Men', `${b.men} of ${G.BAND.men}`), stat('Strength', String(Math.round(G.bandPower(S, b)))));
+  stats.append(stat('Health', `${Math.round(b.hp)} in 100`), stat('Orders', bandOrders(b)));
+  const body = el('div', 'body');
+  body.append(stats);
+  const gear = G.bonus(S, 'tools');
+  body.append(el('p', 'blurb', sendArm === b.id ? 'Tap the land, a flock, wanderers or an eyrie to send the band there.' : b.train > 0 ? 'Learning the spear at the keep. It can be sent once it is trained.' : gear > 0 ? 'Armed by Erwin\u2019s forge-yard. A band meets anything it reaches, and bands close together fight as one.' : 'A forge-yard would arm the band better. A band meets anything it reaches, and bands close together fight as one.'));
+  const acts = el('div', 'acts three');
+  const go = el('button', 'gb', sendArm === b.id ? 'Choose a place' : 'Send');
+  go.disabled = b.train > 0;
+  go.addEventListener('click', () => { sendArm = sendArm === b.id ? 0 : b.id; renderPop(); status(sendArm ? `Tap where ${b.name} should go.` : ''); dirty = true; });
+  const home = el('button', 'bb', 'Home');
+  home.disabled = b.train > 0;
+  home.addEventListener('click', () => { const k = G.keepOf(S); G.sendBand(S, b, k.x + 1, k.y + 2.2); Snd.play('march'); sendArm = 0; save(); renderPop(); });
+  const de = el('button', 'bb', demolishArm === b.id ? 'Tap again' : 'Disband');
+  de.addEventListener('click', () => {
+    if (demolishArm === b.id && performance.now() < demolishAt) { G.disband(S, b); demolishArm = 0; sendArm = 0; readLog(); save(); hud(); closePop(); }
+    else { demolishArm = b.id; demolishAt = performance.now() + 2500; renderPop(); setTimeout(() => { if (popUnit) renderPop(); }, 2600); }
+  });
+  acts.append(go, home, de);
+  body.append(acts);
+  showPop('bld band', [header(b.name, 'Band'), body]);
+}
+function freeBand(x, y) {
+  return S.bands.filter((b) => b.train <= 0).sort((a, b) => (a.goal ? 1 : 0) - (b.goal ? 1 : 0) || Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0];
+}
+function foePop(f) {
+  const F = G.FOES[f.kind];
+  const k = G.keepOf(S);
+  const tgt = f.kind === 'augers' ? S.buildings.find((o) => o.id === f.target) || k : k;
+  const days = Math.ceil(Math.hypot(tgt.x + 0.5 - f.x, tgt.y + 0.5 - f.y) / F.speed);
+  const stats = el('div', 'stats');
+  stats.append(stat('Number', String(f.n)), stat('Strength', String(Math.round(G.foePower(f)))));
+  stats.append(stat('Heading for', tgt.kind === 'keep' ? 'The keep' : G.BUILDINGS[tgt.kind].levels[tgt.level].name), stat('Arrives', days <= 1 ? 'Tomorrow' : `In ${days} days`));
+  const body = el('div', 'body');
+  body.append(stats, el('p', 'blurb', F.blurb + (f.kind === 'processed' ? (G.bonus(S, 'song') > 0 ? ' Bring them to Simonus\u2019s hall.' : ' A minstrels\u2019 hall could bring them back.') : '')));
+  const acts = el('div', 'acts');
+  const fb = freeBand(f.x, f.y);
+  const send = el('button', 'gb', fb ? `Send ${fb.name}` : 'No band ready');
+  send.disabled = !fb;
+  send.addEventListener('click', () => { if (G.sendBand(S, fb, f.x, f.y, { kind: 'foe', id: f.id })) { Snd.play('march'); toast(`${fb.name} marches out.`, 'info'); save(); closePop(); } });
+  acts.append(send);
+  body.append(acts);
+  showPop('bld', [header(F.name, f.kind === 'augers' ? 'Raiders' : 'The Processed'), body]);
+}
+function eyriePop(e) {
+  const stats = el('div', 'stats');
+  const near = S.bands.filter((b) => b.train <= 0);
+  const best = near.reduce((n, b) => n + G.bandPower(S, b), 0);
+  stats.append(stat('Strength', e.cleared ? 'Broken' : String(G.eyriePower(S))), stat('Your bands', near.length ? String(Math.round(best)) : 'None'));
+  const body = el('div', 'body');
+  body.append(stats, el('p', 'blurb', e.cleared ? 'The flock is scattered. No more raids from here.' : 'Augers raid from here. Send bands to break it; together they must be stronger than the eyrie. It grows stronger each year.'));
+  const acts = el('div', 'acts');
+  const fb = freeBand(e.x, e.y);
+  const send = el('button', 'gb', e.cleared ? 'Broken' : fb ? `Send ${fb.name}` : 'No band ready');
+  send.disabled = e.cleared || !fb;
+  send.addEventListener('click', () => { if (G.sendBand(S, fb, e.x + 0.5, e.y + 1.1, { kind: 'eyrie', id: e.id })) { Snd.play('march'); toast(`${fb.name} marches on the eyrie.`, 'info'); save(); closePop(); } });
+  acts.append(send);
+  body.append(acts);
+  showPop('bld', [header('Auger eyrie', e.cleared ? 'Broken' : 'Raiders\u2019 nest'), body]);
+}
+function landPop(x, y, t) {
+  const body = el('div', 'body');
+  const inside = G.inReach(S, x, y);
+  body.append(el('p', 'blurb', inside ? G.TERRAIN[t].blurb : `${G.TERRAIN[t].blurb} This is outside the Reach, which grows as more folk settle.`));
+  showPop('land', [header(G.TERRAIN[t].name), body]);
+}
+
+// ---------- input: drag to look around, pinch or wheel to zoom, tap to choose ----------
+const pts = new Map();
+let drag = null, pinch = null;
+cv.addEventListener('pointerdown', (e) => {
+  cv.setPointerCapture(e.pointerId);
+  pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pts.size === 1) { drag = { sx: e.clientX, sy: e.clientY, cx: cam.x, cy: cam.y, moved: false }; camGoal = null; }
+  else if (pts.size === 2) {
+    const [a, b] = [...pts.values()];
+    pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: cam.z };
+    if (drag) drag.moved = true;
+  }
+});
+cv.addEventListener('pointermove', (e) => {
+  if (!pts.has(e.pointerId)) return;
+  pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch && pts.size >= 2) {
+    const [a, b] = [...pts.values()];
+    cam.z = clamp(pinch.z * Math.hypot(a.x - b.x, a.y - b.y) / Math.max(1, pinch.d), 0.6, 1.8);
+    clampCam(); dirty = true; placePop();
+  } else if (drag) {
+    const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+    if (Math.abs(dx) + Math.abs(dy) > 8) drag.moved = true;
+    if (drag.moved) {
+      // the ground under the finger follows it, measured at the spot the camera looks at
+      const k = focal() / BACK;
+      cam.x = drag.cx - dx / k; cam.y = drag.cy - dy / (k * HIGH / BACK) * 0.55; clampCam(); dirty = true; placePop();
+    }
+  }
+});
+const up = (e) => {
+  if (!pts.has(e.pointerId)) return;
+  pts.delete(e.pointerId);
+  if (drag && !drag.moved && pts.size === 0) tap(e.clientX, e.clientY);
+  if (pts.size < 2) pinch = null;
+  if (pts.size === 0) drag = null;
+};
+cv.addEventListener('pointerup', up);
+cv.addEventListener('pointercancel', (e) => { pts.delete(e.pointerId); drag = null; pinch = null; });
+cv.addEventListener('wheel', (e) => { e.preventDefault(); cam.z = clamp(cam.z * (e.deltaY < 0 ? 1.1 : 0.9), 0.6, 1.8); clampCam(); dirty = true; placePop(); }, { passive: false });
+
+// What is under a point on the screen: an upright building first (front to back), else the ground tile.
+function pickUnit(sx, sy) {
+  let best = null, bd = 1e9;
+  const test = (type, id, wx, wy, r) => {
+    const p = proj(wx, wy); if (!p) return;
+    const d = Math.hypot(sx - p[0], (sy - (p[1] - r * 0.6 * p[2]))) / p[2];
+    if (d < r && d < bd) { bd = d; best = { type, id }; }
+  };
+  for (const b of S.bands) { const [wx, wy] = lerp(b); test('band', b.id, wx, wy, 22); }
+  for (const f of S.foes) if (G.seenFoe(S, f)) { const [wx, wy] = lerp(f); test('foe', f.id, wx, wy, 26); }
+  for (const e of S.eyries) test('eyrie', e.id, (e.x + 0.5) * TILE, (e.y + 1) * TILE - 4, 30);
+  return best;
+}
+function pick(sx, sy) {
+  if (!S || sx > viewW()) return null;
+  const list = S.buildings.filter((b) => b.kind !== 'field').sort((p, q) => (q.y + G.sizeOf(q.kind)) - (p.y + G.sizeOf(p.kind)));
+  for (const b of list) {
+    const n = G.sizeOf(b.kind);
+    const p = proj((b.x + n / 2) * TILE, (b.y + n) * TILE);
+    if (!p) continue;
+    const w = n * TILE * p[2];
+    if (sx >= p[0] - w / 2 && sx <= p[0] + w / 2 && sy <= p[1] && sy >= p[1] - w * 0.95) return { x: b.x, y: b.y, b };
+  }
+  if (sy <= horizon() + 2) return null;
+  const [wx, wy] = toWorld(sx, sy);
+  const x = Math.floor(wx / TILE), y = Math.floor(wy / TILE);
+  if (!G.tileAt(S, x, y)) return null;
+  return { x, y, b: G.buildingAt(S, x, y) };
+}
+function tap(sx, sy) {
+  if (!S || cardOpen) return;
+  const u = sx <= viewW() ? pickUnit(sx, sy) : null;
+  if (sendArm) {
+    const b = S.bands.find((o) => o.id === sendArm);
+    sendArm = 0; status('');
+    if (b) {
+      let ok = false;
+      if (u && u.type === 'foe') { const f = S.foes.find((o) => o.id === u.id); ok = G.sendBand(S, b, f.x, f.y, { kind: 'foe', id: f.id }); }
+      else if (u && u.type === 'eyrie') { const e = S.eyries.find((o) => o.id === u.id); ok = !e.cleared && G.sendBand(S, b, e.x + 0.5, e.y + 1.1, { kind: 'eyrie', id: e.id }); }
+      else if (sy > horizon() + 2) { const [wx, wy] = toWorld(sx, sy); const x = wx / TILE, y = wy / TILE; if (G.tileAt(S, Math.floor(x), Math.floor(y))) ok = G.sendBand(S, b, x, y); }
+      if (ok) { toast(`${b.name} marches out.`, 'info'); save(); }
+      closePop(); dirty = true; return;
+    }
+  }
+  if (u) { if (popUnit && popUnit.type === u.type && popUnit.id === u.id) closePop(); else { openUnit(u.type, u.id); status(''); } return; }
+  const h = pick(sx, sy);
+  if (!h) { closePop(); return; }
+  const { x, y, b } = h;
+  const cur = popFor && G.buildingAt(S, popFor.x, popFor.y);
+  if (popFor && ((b && b === cur) || (!b && popFor.x === x && popFor.y === y))) { closePop(); return; }
+  openPop(x, y);
+  status(describe(h));
+}
+
+// ---------- the line that says what is under the finger ----------
+function describe(h) {
+  if (!h) return '';
+  if (h.b) {
+    const d = G.BUILDINGS[h.b.kind], L = d.levels[h.b.level];
+    if (h.b.work > 0) return `${L.name}: work under way.`;
+    if (h.b.kind === 'keep') return `The keep: ${S.people} folk, ${G.beds(S)} beds. Tap to set the tithe.`;
+    const what = whatItDoes(h.b.kind, L).toLowerCase() + (d.quarter && S.heroes[d.hero] ? `. ${G.HEROES[d.hero].name} lives here` : '');
+    return `${L.name}${d.levels.length > 1 ? `, level ${h.b.level + 1}` : ''}: ${what}.`;
+  }
+  const t = G.tileAt(S, h.x, h.y);
+  if (!G.inReach(S, h.x, h.y)) return `${G.TERRAIN[t].name}, outside the Reach.`;
+  return `${G.TERRAIN[t].name}. ${G.TERRAIN[t].blurb}`;
+}
+let statusText = '';
+function status(text) {
+  if (text === statusText) return;
+  statusText = text;
+  $('status').textContent = text;
+  $('status').hidden = !text;
+}
+cv.addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse' || e.buttons || !S || cardOpen) return;
+  status(describe(pick(e.clientX, e.clientY)));
+});
+
+// ---------- the side panel: the year's hourglass, the map overview, the stores and the buildings ----------
+const mini = $('mini');
+const mctx = mini.getContext('2d');
+const MINI_COL = { grass: '#6f8f3e', forest: '#2f4a2c', hill: '#8a8f55', water: '#3e6a80', rock: '#8d877c', ford: '#7a96a0' };
+function sizeMini() {
+  const w = Math.round(mini.clientWidth || 0);
+  if (!w) return;
+  const h = Math.round(w * G.MAP_H / G.MAP_W);
+  mini.style.height = h + 'px';
+  mini.width = Math.round(w * dpr); mini.height = Math.round(h * dpr);
+}
+function drawMini() {
+  if (!side || !S || !mini.width) return;
+  const w = mini.width, h = mini.height, sx = w / G.MAP_W, sy = h / G.MAP_H;
+  const m = month(), snow = m === 9 || m === 10;
+  mctx.setTransform(1, 0, 0, 1, 0, 0);
+  for (let y = 0; y < G.MAP_H; y++) for (let x = 0; x < G.MAP_W; x++) {
+    const t = G.tileAt(S, x, y);
+    mctx.fillStyle = snow && (t === 'grass' || t === 'hill') ? '#dfe3de' : t === 'grass' ? GRASS[m] : MINI_COL[t];
+    mctx.fillRect(Math.floor(x * sx), Math.floor(y * sy), Math.ceil(sx), Math.ceil(sy));
+    if (!G.inReach(S, x, y)) { mctx.fillStyle = 'rgba(14,9,5,.45)'; mctx.fillRect(Math.floor(x * sx), Math.floor(y * sy), Math.ceil(sx), Math.ceil(sy)); }
+  }
+  for (let y = 0; y < G.MAP_H; y++) { const d = S.wither[y] || 0; if (d > 0) { mctx.fillStyle = 'rgba(120,116,108,.75)'; mctx.fillRect(Math.floor((G.MAP_W - d) * sx), Math.floor(y * sy), Math.ceil(d * sx), Math.ceil(sy)); } }
+  for (const e of S.eyries) { mctx.fillStyle = e.cleared ? '#6b6258' : '#1d1712'; mctx.beginPath(); mctx.arc((e.x + 0.5) * sx, (e.y + 0.5) * sy, sx * 0.6, 0, Math.PI * 2); mctx.fill(); }
+  for (const f of S.foes) if (G.seenFoe(S, f)) { mctx.fillStyle = f.kind === 'augers' ? '#d23a2a' : '#bdbab4'; mctx.beginPath(); mctx.arc(f.x * sx, f.y * sy, sx * 0.45, 0, Math.PI * 2); mctx.fill(); }
+  S.bands.forEach((b, i) => { mctx.fillStyle = BAND_COL[i % 3]; mctx.strokeStyle = '#f5ecd6'; mctx.lineWidth = dpr; mctx.beginPath(); mctx.arc(b.x * sx, b.y * sy, sx * 0.5, 0, Math.PI * 2); mctx.fill(); mctx.stroke(); });
+  for (const b of S.buildings) {
+    const n = G.sizeOf(b.kind);
+    mctx.fillStyle = b.kind === 'keep' ? '#9e2b22' : b.kind === 'field' ? '#d4b24c' : G.BUILDINGS[b.kind].quarter ? '#f0a03c' : '#f5ecd6';
+    mctx.fillRect(b.x * sx + 1, b.y * sy + 1, n * sx - 2, n * sy - 2);
+  }
+  // the part of the land in view
+  const yb = H - botBand(), ytop = Math.min(yb - 4, horizon() + HIGH * focal() / 900);
+  const pts = [toWorld(0, yb), toWorld(viewW(), yb), toWorld(viewW(), ytop), toWorld(0, ytop)];
+  mctx.strokeStyle = '#f0c35c'; mctx.lineWidth = 2 * dpr;
+  mctx.beginPath(); pts.forEach(([x, y], i) => (i ? mctx.lineTo(x / TILE * sx, y / TILE * sy) : mctx.moveTo(x / TILE * sx, y / TILE * sy))); mctx.closePath(); mctx.stroke();
+}
+const toMini = (e) => { const r = mini.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * G.MAP_W * TILE, (e.clientY - r.top) / r.height * G.MAP_H * TILE]; };
+let miniDrag = false;
+mini.addEventListener('pointerdown', (e) => { miniDrag = true; mini.setPointerCapture(e.pointerId); [cam.x, cam.y] = toMini(e); clampCam(); dirty = true; placePop(); });
+mini.addEventListener('pointermove', (e) => { if (!miniDrag) return; [cam.x, cam.y] = toMini(e); clampCam(); dirty = true; placePop(); });
+mini.addEventListener('pointerup', () => { miniDrag = false; });
+
+// The hourglass: the sand runs down through the year, in the colour of the season.
+const SAND = { spring: '#c9d48a', summer: '#e6c25a', autumn: '#c98a44', winter: '#e8eef0' };
+function drawGlass(cn) {
+  if (!cn || !S) return;
+  const s2 = Math.min(3, window.devicePixelRatio || 1);
+  const w = cn.clientWidth || 30, h = cn.clientHeight || 46;
+  if (cn.width !== Math.round(w * s2)) { cn.width = Math.round(w * s2); cn.height = Math.round(h * s2); }
+  const c = cn.getContext('2d');
+  c.setTransform(s2, 0, 0, s2, 0, 0); c.clearRect(0, 0, w, h);
+  const left = 1 - S.day / G.DAYS_PER_YEAR;
+  const cx = w / 2, top = 5, bot = h - 5, mid = h / 2, half = w / 2 - 5;
+  const sand = SAND[G.seasonOf(S)];
+  // glass
+  c.fillStyle = 'rgba(220,235,240,.18)';
+  c.beginPath(); c.moveTo(cx - half, top); c.lineTo(cx + half, top); c.lineTo(cx + 2, mid); c.lineTo(cx + half, bot); c.lineTo(cx - half, bot); c.lineTo(cx - 2, mid); c.closePath(); c.fill();
+  // sand above, shrinking toward the neck
+  c.fillStyle = sand;
+  const ht = (mid - top) * left;
+  if (ht > 0.5) { const yt = mid - ht, wt = half * (ht / (mid - top)) + 2; c.beginPath(); c.moveTo(cx - wt, yt); c.lineTo(cx + wt, yt); c.lineTo(cx + 2, mid); c.lineTo(cx - 2, mid); c.closePath(); c.fill(); }
+  // sand below, growing
+  const hb = (bot - mid) * (1 - left);
+  if (hb > 0.5) { const yb = bot - hb, wb = half * (1 - hb / (bot - mid)) + 2; c.beginPath(); c.moveTo(cx - half, bot); c.lineTo(cx + half, bot); c.lineTo(cx + wb, yb); c.lineTo(cx - wb, yb); c.closePath(); c.fill(); }
+  if (left > 0.01 && !paused) { c.fillRect(cx - 0.6, mid, 1.2, bot - mid - hb); }
+  // frame
+  c.strokeStyle = '#c9a25a'; c.lineWidth = 1.4;
+  c.beginPath(); c.moveTo(cx - half, top); c.lineTo(cx + half, top); c.lineTo(cx + 2, mid); c.lineTo(cx + half, bot); c.lineTo(cx - half, bot); c.lineTo(cx - 2, mid); c.closePath(); c.stroke();
+  c.fillStyle = '#6a4a2a'; c.fillRect(cx - half - 3, 1, half * 2 + 6, 4); c.fillRect(cx - half - 3, h - 5, half * 2 + 6, 4);
+}
+
+const ROSTER = [['field', 'Fields'], ['cottage', 'Cottages'], ['granary', 'Granaries'], ['woodcut', 'Woodcutters'], ['quarry', 'Quarries'], ['counting', 'Counting'], ['market', 'Market'],
+  ['forge', 'Erwin'], ['dock', 'Pike'], ['roofs', 'The Fox'], ['hall', 'Simonus']];
+const rosterAt = {};
+function panel() {
+  if (!S) return;
+  drawGlass($('glass'));
+  drawGlass($('glass2'));
+  if (!side) return;
+  $('p-month').textContent = G.MONTHS[month()];
+  $('p-day').textContent = `Day ${G.dayOfMonth(S)} · year ${S.year} · ${G.TITLES[S.title].name}`;
+  const cap = G.store(S);
+  const rows = [['c', fmt(S.crowns), '/' + fmt(G.chest(S))], ['g', fmt(S.grain), '/' + fmt(cap)], ['t', fmt(S.timber), ''], ['s', fmt(S.stone), ''], ['p', String(S.people), '/' + G.beds(S)], ['m', String(Math.round(S.mood)), '%']];
+  for (const [k, v, x] of rows) { $('pv-' + k).textContent = v; $('px-' + k).textContent = x; }
+  $('p-fore').textContent = $('forecast').textContent;
+  $('p-fore').className = $('forecast').className;
+  for (const [kind] of ROSTER) {
+    const n = S.buildings.filter((b) => b.kind === kind).length;
+    $('pr-' + kind).textContent = n;
+    $('rb-' + kind).disabled = !n;
+  }
+}
+function buildRoster() {
+  const box = $('p-roster');
+  box.replaceChildren();
+  for (const [kind, name] of ROSTER) {
+    const b = el('button', 'rost');
+    b.id = 'rb-' + kind;
+    const ic = G.BUILDINGS[kind].quarter ? heroImg(G.BUILDINGS[kind].hero) : iconFor(kind); ic.className = G.BUILDINGS[kind].quarter ? 'ri hp' : 'ri';
+    const cnt = el('b'); cnt.id = 'pr-' + kind;
+    b.append(ic, el('span', null, name), cnt);
+    b.addEventListener('click', () => {
+      // each tap goes to the next building of this kind
+      const list = S.buildings.filter((x) => x.kind === kind);
+      if (!list.length) return;
+      rosterAt[kind] = ((rosterAt[kind] ?? -1) + 1) % list.length;
+      const t = list[rosterAt[kind]];
+      cam.x = (t.x + 0.5) * TILE; cam.y = (t.y + 0.5) * TILE; clampCam();
+      openPop(t.x, t.y); status(describe({ x: t.x, y: t.y, b: t })); dirty = true;
+    });
+    box.append(b);
+  }
+}
+// Move the speed and menu controls into the panel on wide screens, and back under the land on phones.
+function dockControls() {
+  const ctl = $('ctl');
+  if (side) $('p-ctl').append(ctl); else document.body.append(ctl);
+  dirty = true;
+}
+
+// ---------- controls ----------
+function setSpeed(i) { speedIx = clamp(i, 0, G.SPEEDS.length - 1); $('speed').textContent = G.SPEEDS[speedIx] + 'x'; }
+$('slower').addEventListener('click', () => setSpeed(speedIx - 1));
+$('faster').addEventListener('click', () => setSpeed(speedIx + 1));
+$('speed').addEventListener('click', () => setSpeed(0));
+function setPaused(p) {
+  paused = p;
+  $('pause').classList.toggle('on', p);
+  $('pause').firstElementChild.className = 'ico ' + (p ? 'play' : 'pause');
+  $('pause').setAttribute('aria-label', p ? 'Carry on' : 'Pause');
+  Snd.setHeld(p);
+  dirty = true;
+}
+$('pause').addEventListener('click', () => setPaused(!paused));
+function musicUi() { $('music').classList.toggle('off', !Snd.musicOn()); }
+$('music').addEventListener('click', () => { Snd.toggleMusic(); musicUi(); });
+$('menu').addEventListener('click', () => showMenu());
+window.addEventListener('keydown', (e) => {
+  if (e.key === ' ') { e.preventDefault(); if (!cardOpen) setPaused(!paused); }
+  else if (e.key === 'f' || e.key === '+') setSpeed(speedIx + 1);
+  else if (e.key === 'd' || e.key === '-') setSpeed(speedIx - 1);
+  else if (e.key === 'Escape') { if (!pop.hidden) closePop(); }
+  else if (e.key.startsWith('Arrow') && S && !cardOpen) {
+    e.preventDefault();
+    const st = TILE * 0.75;
+    if (e.key === 'ArrowLeft') cam.x -= st; else if (e.key === 'ArrowRight') cam.x += st; else if (e.key === 'ArrowUp') cam.y -= st; else cam.y += st;
+    clampCam(); dirty = true; placePop();
+  }
+});
+musicUi();
+
+// ---------- cards: title, menu, year's end ----------
+const veil = $('veil'), card = $('card');
+function showCard(nodes, closable, cls) {
+  if (cardOpen && !sceneLock) { sceneMusic = null; Snd.stopVoice(); Snd.setDuck(null); }
+  sceneLock = false;
+  cardOpen = true; closePop();
+  card.className = cls || '';
+  card.replaceChildren(...nodes);
+  if (closable) { const x = el('button', 'x'); x.setAttribute('aria-label', 'Close'); x.addEventListener('click', hideCard); card.prepend(x); }
+  veil.hidden = false; dirty = true; document.body.classList.add('carded');
+}
+function hideCard() { veil.hidden = true; cardOpen = false; dirty = true; document.body.classList.remove('carded'); sceneMusic = null; Snd.stopVoice(); Snd.setDuck(null); pickMusic(); }
+// A card that has its own music (a hero's theme, Ouldeon's, the year's ledger) and maybe a voiced line.
+let sceneMusic = null, sceneLock = false;
+function scene(track, line) { sceneLock = true; sceneMusic = track; Snd.setDuck('scene'); pickMusic(); if (line) setTimeout(() => { if (cardOpen) Snd.voice(line); }, 450); }
+// The music for the moment: battle music while raiders are in sight or a band marches on an eyrie, and it
+// always wins; otherwise the open card's own music, otherwise Still Burning Strong.
+let raidSeason = -1;
+function pickMusic() {
+  if (!S) { Snd.music('calm'); return; }
+  const assault = S.bands.some((b) => b.goal && b.goal.kind === 'eyrie');
+  const raid = S.foes.some((f) => G.seenFoe(S, f));
+  const want = assault ? 'assault' : raid ? 'raid' : sceneMusic || 'calm';
+  if (want === Snd.musicNow()) return;
+  // the raid music starts from its top on a season's first raid, and otherwise carries on
+  const season = S.year * 4 + Math.floor(month() / 3);
+  const fromStart = want === 'raid' && raidSeason !== season;
+  if (want === 'raid') raidSeason = season;
+  Snd.music(want, { fromStart });
+}
+const btn = (cls, text, fn) => { const b = el('button', cls, text); b.addEventListener('click', fn); return b; };
+const rule = () => el('div', 'rule');
+
+function showTitle() {
+  document.body.classList.add('titled');
+  const saved = loadSave();
+  const nodes = [el('div', 'kick', 'A Wellon kingdom builder'), el('h1', null, 'The Lost Reach'), rule(),
+    el('p', null, 'A falling star split the Cresswall Bridge, and Wellon lost three provinces. Now the way east is open again, and one of them is yours to settle.')];
+  const b = el('div', 'cbtns');
+  if (saved) {
+    b.append(btn('big', 'Carry on', () => { Snd.start(); begin(saved); }));
+    b.append(btn('big bone', newArm ? 'Tap again to start over' : 'Start a new Reach', () => {
+      if (newArm) { newArm = 0; Snd.start(); begin(G.newGame()); } else { newArm = 1; showTitle(); setTimeout(() => { newArm = 0; }, 3000); }
+    }));
+    nodes.push(el('p', 'tiny', `Saved: year ${saved.year}, ${G.dateText(saved)}, ${saved.people} folk.`));
+  } else b.append(btn('big', 'Begin', () => { Snd.start(); begin(G.newGame()); }));
+  b.append(btn('big bone', 'Load from a file', pickFile));
+  b.append(libraryBtn());
+  nodes.push(b, el('p', 'tiny', `Version ${G.VERSION}`));
+  showCard(nodes);
+}
+// Back to Ouldeon's library, where every Wellon game is a book. The Reach is saved first.
+function libraryBtn() {
+  const a = el('a', 'big bone book');
+  a.href = LIBRARY_URL;
+  const im = document.createElement('img'); im.src = 'art/ui-md-ledger.webp'; im.alt = '';
+  a.append(im, 'Ouldeon\u2019s library');
+  a.addEventListener('click', () => { if (S) save(); });
+  return a;
+}
+// Three switches for music, sound effects and voices, each showing whether it is on.
+function soundRow() {
+  const r = el('div', 'snd');
+  const sw = (label, on, flip) => { const o = el('button', 'sw' + (on() ? ' on' : ''), label); o.setAttribute('aria-pressed', on() ? 'true' : 'false');
+    o.addEventListener('click', () => { flip(); o.classList.toggle('on', on()); o.setAttribute('aria-pressed', on() ? 'true' : 'false'); musicUi(); }); return o; };
+  r.append(sw('Music', Snd.musicOn, Snd.toggleMusic), sw('Effects', Snd.fxOn, Snd.toggleFx), sw('Voices', Snd.voicesOn, Snd.toggleVoices));
+  return r;
+}
+function showMenu() {
+  if (!S) return;
+  const b = el('div', 'cbtns');
+  b.append(btn('big', 'Back to the Reach', hideCard));
+  b.append(btn('big bone', 'Your charter', showCharter));
+  b.append(btn('big bone', 'Help', showHelp));
+  b.append(soundRow());
+  b.append(libraryBtn());
+  b.append(btn('big bone', 'Save to a file', exportSave));
+  b.append(btn('big bone', 'Load from a file', pickFile));
+  b.append(btn('big bone', newArm ? 'Tap again to start over' : 'Start a new Reach', () => {
+    if (newArm) { newArm = 0; begin(G.newGame()); } else { newArm = 1; showMenu(); setTimeout(() => { newArm = 0; }, 3000); }
+  }));
+  showCard([el('h2', null, 'The Lost Reach'), el('div', 'kick', `Year ${S.year} · ${G.dateText(S)}`), rule(), b, el('p', 'tiny', `Version ${G.VERSION}`)], true);
+}
+function showHelp() {
+  const L = el('div', 'helpl');
+  const item = (h, t) => { const d = el('div'); d.append(el('b', null, h), el('span', null, t)); L.append(d); };
+  item('Build', 'Tap open grass inside the dashed line. Fields need open grass, woodcutters need forest beside them, quarries need rock.');
+  item('Grain', 'Early crops come in late spring, the full harvest each Restday of Reaping and Ashfall. What the granaries cannot hold rots.');
+  item('Settlers', 'They come when there are beds, grain to last to next Longlight, and goodwill. Nobody travels in deep winter.');
+  item('Quarters', 'With 20 folk, choose Quarters in the build menu. Each brings a hero: Erwin, Pike, The Fox or Simonus.');
+  item('Threats', 'From harvest, Augers raid from their eyries and the Wither creeps in from the east. Muster bands at the keep, tap a band, then tap where it goes.');
+  item('Looking', 'Drag to look around. Pinch or use the wheel to zoom. Tap the keep to set the tithe.');
+  showCard([el('h2', null, 'How the Reach works'), rule(), L, el('div', 'cbtns', null)], true, 'wide');
+  card.querySelector('.cbtns').append(btn('big', 'Back to the Reach', hideCard));
+}
+function showYearEnd() {
+  scene('yearend');
+  const Y = G.yearSummary(S);
+  const L = el('div', 'ledger');
+  const row = (a, b) => L.append(el('span', null, a), el('b', null, b));
+  row('Folk', `${Y.start.people} → ${Y.end.people}`);
+  row('Settlers arrived', fmt(Y.totals.arrived));
+  row('Folk who left', fmt(Y.totals.left));
+  row('Grain gathered', fmt(Y.totals.harvest));
+  row('Grain rotted', fmt(Y.totals.spoiled));
+  row('Timber felled', fmt(Y.totals.timber));
+  row('Stone cut', fmt(Y.totals.stone));
+  row('Crowns from the tithe', fmt(Y.totals.taxes));
+  if (Y.totals.sea) row('Crowns from trade at the dock', fmt(Y.totals.sea));
+  row('Crowns spent on building', fmt(Y.totals.spent));
+  row('Upkeep paid', fmt(Y.totals.upkeep));
+  if (Y.totals.overflow) row('Tithe turned away, chest full', fmt(Y.totals.overflow));
+  if (Y.totals.flocks) { row('Auger flocks turned back', `${Y.totals.turned} of ${Y.totals.flocks}`); row('Grain the Augers took', fmt(Y.totals.stolen)); }
+  if (Y.totals.brought) row('Wanderers brought back', fmt(Y.totals.brought));
+  if (Y.totals.fell) row('Folk who fell', fmt(Y.totals.fell));
+  if (Y.totals.eyries) row('Eyries broken', fmt(Y.totals.eyries));
+  row('Grain left for spring', fmt(Y.end.grain));
+  const b = el('div', 'cbtns');
+  b.append(btn('big', `Begin year ${S.year + 1}`, () => { G.nextYear(S); save(); hideCard(); hud(); }));
+  const nt = G.TITLES[S.title + 1];
+  const titleLine = nt ? `${G.TITLES[S.title].name}. For ${nt.name}: ${G.nextTitleNeeds(S).filter((n) => !n.done).map((n) => n.text.toLowerCase()).join(', ') || 'only a Restday more'}.` : `${G.TITLES[S.title].name}, the highest title.`;
+  showCard([el('div', 'kick', `The end of year ${S.year}`), el('h2', null, 'Thawrise ends'), rule(), el('p', null, Y.verdict), L, el('p', 'tiny', titleLine), el('p', 'tiny', Y.advice), b]);
+}
+function showHero(a) {
+  const H = G.HEROES[a.hero], def = G.BUILDINGS[H.quarter];
+  const fig = el('div', 'hcard');
+  const im = heroImg(a.hero); im.className = 'hbig';
+  fig.append(im);
+  const b = el('div', 'cbtns');
+  b.append(btn('big', a.hero === 'fox' ? 'Welcome' : `Welcome, ${H.name}`, () => { S.arrivals.shift(); save(); hideCard(); }));
+  scene('hero-' + a.hero, `${a.hero}-arrive`);
+  showCard([el('div', 'kick', 'A hero comes to the Reach'), el('h2', null, H.name), fig, el('p', 'hq', `\u201c${H.arrive}\u201d`), rule(), el('p', 'tiny', `${def.levels[0].name}: ${whatItDoes(H.quarter, def.levels[0])}.`), b]);
+}
+// The three roads, chosen once at the start. Names and goals are drafts.
+function showRoads() {
+  const b = el('div', 'roads');
+  for (const k of Object.keys(G.ROADS)) {
+    const R = G.ROADS[k];
+    const o = el('button', 'road');
+    o.append(artImg('road-' + k, 'med'), el('b', null, R.name), el('span', null, R.goal), el('small', null, R.blurb));
+    o.addEventListener('click', () => { G.chooseRoad(S, k); save(); hideCard(); readLog(); coach('start'); });
+    b.append(o);
+  }
+  scene(null, 'ouldeon-roads');
+  showCard([el('div', 'kick', 'Before the first planting'), el('h2', null, 'Choose your road'), rule(),
+    el('p', null, 'The crown\u2019s charter can be earned three ways. You keep the road you choose for this Reach.'), b], false, 'wide');
+}
+const SEALS = ['seal-charterholder', 'seal-reeve', 'seal-marcher', 'seal-lord', 'seal-protector'];
+const artImg = (n, cls) => { const im = document.createElement('img'); im.src = `art/${n}.webp`; im.alt = ''; im.className = cls; return im; };
+const sealH2 = (t, text) => { const h = el('h2', 'sealed'); h.append(artImg(SEALS[t], 'seal'), el('span', null, text)); return h; };
+function ouldeon() { const fig = el('div', 'hcard'); const im = document.createElement('img'); im.src = 'art/pt-ouldeon.webp'; im.alt = 'Ouldeon'; im.className = 'hbig'; fig.append(im); return fig; }
+function showScene(sc) {
+  const b = el('div', 'cbtns');
+  const next = () => { S.scenes.shift(); save(); hideCard(); hud(); };
+  if (sc.kind === 'title') {
+    const T = G.TITLES[sc.title];
+    b.append(btn('big', 'Thank you, Ouldeon', next));
+    scene('ouldeon', `ouldeon-title-${sc.title}`);
+    showCard([el('div', 'kick', 'Ouldeon brings the crown\u2019s charter'), sealH2(sc.title, T.name), ouldeon(), el('p', 'hq', `\u201c${T.line}\u201d`), rule(),
+      el('p', 'tiny', `${T.reward} crowns come with the title.${G.TITLES[sc.title + 1] ? ` Next: ${G.TITLES[sc.title + 1].name}.` : ''}`), b]);
+  } else {
+    b.append(btn('big', 'Carry on', next));
+    scene('triumph', `ouldeon-won-${sc.road}`);
+    showCard([el('div', 'kick', 'Ouldeon'), (() => { const h = el('h2', 'sealed'); h.append(artImg('road-' + sc.road, 'seal'), el('span', null, `${G.ROADS[sc.road].name} is won`)); return h; })(), ouldeon(), el('p', 'hq', `\u201c${G.ROAD_WON[sc.road]}\u201d`), rule(),
+      el('p', 'tiny', 'The Reach is yours to keep building for as long as you like.'), b]);
+  }
+}
+// The charter: your title, the next one's needs and your road.
+function showCharter() {
+  const L = el('div', 'ledger charter');
+  const row = (a, v, ok) => { L.append(el('span', null, a), el('b', ok === undefined ? null : ok ? 'ok' : 'no', v)); };
+  row('Your title', G.TITLES[S.title].name);
+  row('Your road', S.road ? G.ROADS[S.road].short : 'Not chosen');
+  const need = G.nextTitleNeeds(S);
+  const b = el('div', 'cbtns'); b.append(btn('big', 'Back to the Reach', hideCard));
+  const nodes = [sealH2(S.title, 'Your charter'), rule(), L];
+  if (need) {
+    nodes.push(el('div', 'kick', `For ${G.TITLES[S.title + 1].name}`));
+    const N = el('div', 'ledger charter');
+    for (const n of need) { N.append(el('span', null, n.text), el('b', n.done ? 'ok' : 'no', n.done ? 'Done' : 'Not yet')); }
+    nodes.push(N);
+  }
+  if (S.road) {
+    const R = G.ROADS[S.road];
+    nodes.push(el('p', 'tiny', `${R.name}: ${R.goal}${S.road !== 'steward' ? ` Eyries left: ${G.eyriesLeft(S)}.` : ''}${S.won ? ' Won.' : ''}`));
+  }
+  nodes.push(b);
+  showCard(nodes, true);
+}
+function showLost() {
+  const b = el('div', 'cbtns');
+  b.append(btn('big', 'Start a new Reach', () => begin(G.newGame())));
+  showCard([el('h2', null, 'The Reach stands empty'), rule(), el('p', null, 'The last of your folk have gone west again. Keep the granaries full before winter, and the stores ahead of the settlers.'), b]);
+}
+
+// ---------- save files, to move a Reach to another device ----------
+// Inside a sandboxed frame (the private playable copy on claude.ai) downloads and the share sheet
+// are refused, so the save is shown as text to copy, and a pasted save can be loaded.
+const framed = (() => { try { return window.top !== window.self; } catch { return true; } })();
+function copyCard(text) {
+  const ta = el('textarea', 'savetext'); ta.value = text; ta.readOnly = true;
+  const note = el('p', 'tiny', 'Copy this and keep it in a note or a message to yourself. On the other device, open the menu, choose Load from a file and paste it in.');
+  const b = el('div', 'cbtns');
+  b.append(btn('big', 'Copy the save', () => {
+    const done = () => { note.textContent = 'Copied. Paste it on the other device.'; };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => { ta.select(); note.textContent = 'Select the text and copy it.'; });
+    else { ta.select(); note.textContent = 'Select the text and copy it.'; }
+  }), btn('big bone', 'Back', showMenu));
+  showCard([el('h2', null, 'Your saved Reach'), rule(), ta, note, b], true);
+}
+function pasteCard() {
+  const ta = el('textarea', 'savetext'); ta.placeholder = 'Paste a saved Reach here';
+  const b = el('div', 'cbtns');
+  b.append(btn('big', 'Load it', () => loadText(ta.value)), btn('big bone', 'Choose a file', () => { picker.value = ''; picker.click(); }), btn('big bone', 'Back', () => (S ? showMenu() : showTitle())));
+  showCard([el('h2', null, 'Load a saved Reach'), rule(), ta, b], true);
+}
+async function exportSave() {
+  if (!S) return;
+  save();
+  const text = G.exportFile(S), name = G.fileName(S);
+  if (framed) { copyCard(text); return; }
+  const blob = new Blob([text], { type: 'application/json' });
+  // Phones get the share sheet (Save to Files, AirDrop, mail); computers get a download.
+  try {
+    const file = new File([blob], name, { type: 'application/json' });
+    if (navigator.canShare && navigator.canShare({ files: [file] }) && matchMedia('(pointer: coarse)').matches) {
+      await navigator.share({ files: [file], title: 'The Lost Reach save' });
+      toast(`Saved to a file: ${name}`, 'good');
+      return;
+    }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast(`Saved to a file: ${name}`, 'good');
+}
+const picker = document.createElement('input');
+picker.type = 'file'; picker.accept = '.json,application/json'; picker.hidden = true;
+document.body.append(picker);
+function pickFile() { if (framed) { pasteCard(); return; } picker.value = ''; picker.click(); }
+picker.addEventListener('change', async () => {
+  const f = picker.files && picker.files[0];
+  if (!f) return;
+  let text = '';
+  try { text = await f.text(); } catch { text = ''; }
+  loadText(text);
+});
+function loadText(text) {
+  const r = G.importFile(text.trim());
+  const back = () => (S ? showMenu() : showTitle());
+  if (!r.ok) {
+    const b = el('div', 'cbtns'); b.append(btn('big', 'Back', back));
+    showCard([el('h2', null, 'That file could not be loaded'), rule(), el('p', null, r.why), b]);
+    return;
+  }
+  const cur = S || loadSave();
+  const theirs = `year ${r.state.year}, ${G.dateText(r.state)}, ${r.state.people} folk.`;
+  const use = () => { Snd.start(); S = null; begin(r.state); toast('Your Reach is loaded from the file.', 'good'); };
+  if (!cur) { use(); return; }
+  const b = el('div', 'cbtns');
+  b.append(btn('big', 'Replace it', use), btn('big bone', 'Keep this one', back));
+  showCard([el('h2', null, 'Replace this Reach?'), rule(),
+    el('p', null, `The Reach on this device: year ${cur.year}, ${G.dateText(cur)}, ${cur.people} folk.`),
+    el('p', null, `The one in the file: ${theirs}`),
+    el('p', 'tiny', 'The Reach on this device is replaced and cannot be brought back, unless you saved it to a file first.'), b]);
+}
+
+// ---------- first-time tips ----------
+const COACH = {
+  start: 'Tap open grass inside the dashed line to build. A field and a woodcutters\u2019 camp beside the forest make a good start.',
+  built: 'Fields give a little grain in early summer and the full harvest in Reaping and Ashfall. Winter eats the stores, so build a granary before then.',
+};
+let coachStep = null;
+function coach(step) {
+  let seen = {};
+  try { seen = JSON.parse(localStorage.getItem('lr-coach') || '{}'); } catch { /* fresh */ }
+  if (seen[step]) return;
+  coachStep = step;
+  const c = $('coach');
+  const ok = el('button', null, 'Got it');
+  ok.addEventListener('click', () => {
+    seen[step] = 1; try { localStorage.setItem('lr-coach', JSON.stringify(seen)); } catch { /* private */ }
+    c.hidden = true; coachStep = null;
+  });
+  c.replaceChildren(el('span', null, COACH[step]), ok);
+  c.hidden = false;
+}
+function coachNext(ev) {
+  if (ev === 'built' && coachStep === 'start') { $('coach').querySelector('button').click(); coach('built'); }
+  else if (ev === 'built' && !coachStep) coach('built');
+}
+
+// ---------- saving ----------
+function save() { if (!S) return; try { const { logCount, ...rest } = S; void logCount; localStorage.setItem(G.SAVE_KEY, JSON.stringify(rest)); } catch { /* full or private */ } }
+function loadSave() { try { const t = localStorage.getItem(G.SAVE_KEY); return t ? G.restore(t) : null; } catch { return null; } }
+document.addEventListener('visibilitychange', () => { if (document.hidden && S) save(); Snd.setHidden(document.hidden); });
+// browsers start sound only after a tap: the first tap anywhere wakes it
+document.addEventListener('pointerdown', function wake() { Snd.start(); document.removeEventListener('pointerdown', wake); }, { once: true });
+
+// ---------- the loop ----------
+function begin(game) {
+  S = game;
+  document.body.classList.remove('titled');
+  watchLog();
+  setSpeed(0); setPaused(false);
+  hideCard(); fitToReach(); hud(); save();
+  if (!S.road) showRoads(); else if (S.arrivals && S.arrivals.length) showHero(S.arrivals[0]); else if (S.scenes && S.scenes.length) showScene(S.scenes[0]); else if (S.phase === 'yearEnd') showYearEnd(); else if (S.phase === 'lost') showLost(); else coach('start');
+}
+let lastT = performance.now(), lastDraw = 0, lastPop = 0, shownDay = -1, shownYear = -1;
+function frame(now) {
+  const dt = Math.min(0.25, (now - lastT) / 1000); lastT = now;
+  if (S && !paused && !cardOpen && S.phase === 'play') {
+    const before = S.day;
+    const n = G.tick(S, dt, G.SPEEDS[speedIx]);
+    if (n) {
+      dirty = true; hud(); readLog(); pickMusic();
+      if (Math.floor(S.day / 7) !== Math.floor(before / 7)) save();
+      if ((popFor || popUnit) && now - lastPop > 400) { lastPop = now; if (!sendArm) renderPop(); }
+      if (S.arrivals && S.arrivals.length && S.phase === 'play') { save(); showHero(S.arrivals[0]); }
+      else if (S.scenes && S.scenes.length && S.phase === 'play') { save(); showScene(S.scenes[0]); }
+      else if (S.phase === 'yearEnd') { save(); showYearEnd(); }
+      else if (S.phase === 'lost') { save(); showLost(); }
+    }
+  }
+  if (camGoal) {
+    const t = Math.min(1, dt * 9);
+    const bx = cam.x, by = cam.y;
+    cam.x += (camGoal.x - cam.x) * t; cam.y += (camGoal.y - cam.y) * t; clampCam(); dirty = true;
+    // done when there, or when the edge of the map stops the land moving
+    const done = Math.abs(camGoal.x - cam.x) + Math.abs(camGoal.y - cam.y) < 0.5 || Math.abs(cam.x - bx) + Math.abs(cam.y - by) < 0.02;
+    const again = camGoal.then;
+    if (done) camGoal = null;
+    if (!popPin) placePop();
+    if (done && again) placePop();
+    // a pinned dialog: the plot grows as it comes nearer, so check once or twice more that it fits
+    else if (done && popPin && popPin.r && popPin.tries < 3) { popPin.tries++; const tb = targetBox(); if (tb) aimAt(tb, popPin.r); }
+  }
+  if (S && (S.day !== shownDay || S.year !== shownYear)) { shownDay = S.day; shownYear = S.year; hud(); dirty = true; }
+  // moving bands and flocks are drawn about 20 times a second, which is smooth enough and spares the battery
+  if (S && !paused && !cardOpen && now - lastDraw > 50 && (S.bands.some((b) => b.tx != null) || S.foes.some((f) => G.seenFoe(S, f)))) { dirty = true; if (popUnit) placePop(); }
+  if (dirty || now - lastDraw > 1000) { draw(); if (now - lastDraw > 900) drawGlass(side ? $('glass') : $('glass2')); lastDraw = now; dirty = false; }
+  requestAnimationFrame(frame);
+}
+buildRoster();
+window.addEventListener('resize', resize);
+if (window.visualViewport) window.visualViewport.addEventListener('resize', resize);
+resize();
+showTitle();
+requestAnimationFrame(frame);
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+// For checks: a way in from tests and the browser console.
+window.__lr = { get S() { return S; }, G, Snd, pickMusic, draw, get camGoal() { return camGoal; }, targetBox, hud, openPop, openUnit, begin, setSpeed, setPaused, showYearEnd, showHero, showMenu, showHelp, showRoads, showScene, showCharter, closePop, fitToReach, cam, hideCard };

@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no">
+<title>The Lost Reach</title>
+<meta name="description" content="A Wellon kingdom builder for phones and computers. Settle a lost province east of the Cresswall Bridge: farm through a twelve-month year, bring Erwin, Pike, The Fox and Simonus to their quarters, drive off Auger raids and earn the crown’s charter.">
+<meta name="theme-color" content="#2a1b12">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Lost Reach">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preload" href="fonts/im-fell-english-sc-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/nunito-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/nunito-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css?v=0.10.0">
+</head>
+<body>
+<canvas id="map"></canvas>
+
+<header id="hud">
+  <div id="date"><canvas id="glass2" aria-hidden="true"></canvas><span id="month">Seedfall</span><span id="dayline">day 1 · year 1</span></div>
+  <div id="res">
+    <span class="chip" id="c-crowns" title="Crowns"><img src="art/ic-crown.webp" alt=""><b>0</b><small></small></span>
+    <span class="chip" id="c-grain" title="Grain in store"><i class="ico grain"></i><b>0</b><small></small></span>
+    <span class="chip" id="c-timber" title="Timber"><i class="ico timber"></i><b>0</b></span>
+    <span class="chip" id="c-stone" title="Stone"><i class="ico stone"></i><b>0</b></span>
+    <span class="chip" id="c-people" title="Folk and beds"><i class="ico people"></i><b>0</b><small></small></span>
+    <span class="chip" id="c-mood" title="How content your folk are"><i class="ico mood"></i><b>0</b></span>
+  </div>
+  <div id="forecast"></div>
+</header>
+
+<nav id="ctl">
+  <button id="pause" class="rb" aria-label="Pause"><i class="ico pause"></i></button>
+  <span class="spd">
+    <button id="slower" class="rb sm" aria-label="Slower">−</button>
+    <button id="speed" class="sl" aria-label="Game speed: tap for normal speed">1x</button>
+    <button id="faster" class="rb sm" aria-label="Faster">+</button>
+  </span>
+  <button id="music" class="rb" aria-label="Music"><i class="ico music"></i></button>
+  <button id="menu" class="rb" aria-label="Menu"><i class="ico gear"></i></button>
+</nav>
+
+<aside id="panel">
+  <div class="pdate"><canvas id="glass" aria-hidden="true"></canvas><div><b id="p-month">Seedfall</b><span id="p-day"></span></div></div>
+  <canvas id="mini" aria-label="The whole map. Tap to look there."></canvas>
+  <div id="p-res">
+    <div class="prow"><img src="art/ic-crown.webp" alt=""><span>Crowns</span><b id="pv-c">0</b><small id="px-c"></small></div>
+    <div class="prow"><i class="ico grain"></i><span>Grain</span><b id="pv-g">0</b><small id="px-g"></small></div>
+    <div class="prow"><i class="ico timber"></i><span>Timber</span><b id="pv-t">0</b><small id="px-t"></small></div>
+    <div class="prow"><i class="ico stone"></i><span>Stone</span><b id="pv-s">0</b><small id="px-s"></small></div>
+    <div class="prow"><i class="ico people"></i><span>Folk</span><b id="pv-p">0</b><small id="px-p"></small></div>
+    <div class="prow"><i class="ico mood"></i><span>Content</span><b id="pv-m">0</b><small id="px-m"></small></div>
+  </div>
+  <div id="p-fore"></div>
+  <div class="ptitle">The Reach</div>
+  <div id="p-roster"></div>
+  <div id="p-ctl"></div>
+</aside>
+<div id="status" hidden></div>
+<div id="toasts" aria-live="polite"></div>
+<div id="pop" hidden></div>
+<div id="coach" hidden></div>
+<div id="veil" hidden><div id="card"></div></div>
+
+<script type="module" src="src/main.js?v=0.10.0"></script>
+</body>
+</html>
