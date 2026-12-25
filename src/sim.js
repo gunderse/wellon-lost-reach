@@ -6,7 +6,7 @@
 // the heroes who settle them. Milestone 4: the Wither, Auger raids, the Processed, and bands.
 // Quarter names, bonuses, every hero line, band names and threat numbers are drafts for Eric.
 
-export const VERSION = '0.13.0';
+export const VERSION = '0.14.0';
 export const SAVE_KEY = 'lr-save';
 
 // The Wellon year as the game counts it, from planting to the end of winter. Month names are
@@ -103,6 +103,15 @@ export const BUILDINGS = {
       { name: 'Great market', cost: { crowns: 240, timber: 90, stone: 50 }, days: 15, jobs: 4, trade: 0.6, mood: 7, upkeep: 3 },
     ],
   },
+  mine: {
+    name: 'Mine', on: ['hill'],
+    blurb: 'Digs iron ore out of the hills. The forge-yard needs ore for iron and steel gear.',
+    levels: [
+      { name: 'Mine', cost: { crowns: 40, timber: 25 }, days: 6, jobs: 3, ore: 4 },
+      { name: 'Deep mine', cost: { crowns: 90, timber: 40, stone: 20 }, days: 10, jobs: 4, ore: 8, upkeep: 1 },
+      { name: 'Great mine', cost: { crowns: 180, timber: 60, stone: 50 }, days: 14, jobs: 5, ore: 13, upkeep: 2 },
+    ],
+  },
   // Quarters: one of each, each settled by a hero. Names and bonuses are drafts.
   forge: {
     name: 'Forge-yard', on: ['grass', 'hill'], unique: true, quarter: true, hero: 'erwin',
@@ -159,7 +168,7 @@ export const BUILDINGS = {
     ],
   },
 };
-export const BUILD_ORDER = ['field', 'cottage', 'granary', 'woodcut', 'quarry', 'counting', 'market'];
+export const BUILD_ORDER = ['field', 'cottage', 'granary', 'woodcut', 'quarry', 'mine', 'counting', 'market'];
 export const QUARTER_ORDER = ['forge', 'dock', 'roofs', 'hall', 'lodge', 'keepers'];
 // The Reach has room for four quarters, so two of the six callings go without.
 export const QUARTER_MAX = 4;
@@ -276,7 +285,8 @@ export function newGame({ seed = 1 + Math.floor(Math.random() * 1e6) } = {}) {
     v: 1, version: VERSION, seed, tiles,
     year: 1, day: 0, // day 0..DAYS_PER_YEAR-1 of the game year
     dayFrac: 0,
-    crowns: 160, timber: 70, grain: 430, stone: 0, feastWeeks: 0, feastSeason: -1,
+    crowns: 160, timber: 70, grain: 430, stone: 0, ore: 0, feastWeeks: 0, feastSeason: -1,
+    relics: [], tasks: {}, star: null, starIron: 0, fairYear: 0,
     heroes: {}, arrivals: [], heroSay: 0,
     bands: [], foes: [], eyries: [], holds: [], wither: [], raidIn: 0, unitId: 1,
     road: null, title: 0, scenes: [], life: freshLife(), won: false,
@@ -385,8 +395,8 @@ export function whyNot(S, kind, x, y) {
   if (def.near && !nearKind(S, x, y, def.near, 1)) return def.near === 'rock' ? 'Needs rock beside it.' : def.near === 'water' ? 'Needs water beside it.' : 'Needs forest beside it.';
   return '';
 }
-export function canAfford(S, cost) { return S.crowns >= cost.crowns && S.timber >= cost.timber && (S.stone || 0) >= (cost.stone || 0); }
-function pay(S, c) { S.crowns -= c.crowns; S.timber -= c.timber; S.stone -= c.stone || 0; S.totals.spent += c.crowns; }
+export function canAfford(S, cost) { return S.crowns >= cost.crowns && S.timber >= (cost.timber || 0) && (S.stone || 0) >= (cost.stone || 0) && (S.ore || 0) >= (cost.ore || 0); }
+function pay(S, c) { S.crowns -= c.crowns; S.timber -= c.timber || 0; S.stone -= c.stone || 0; S.ore = (S.ore || 0) - (c.ore || 0); S.totals.spent += c.crowns; }
 
 export function build(S, kind, x, y) {
   if (S.phase !== 'play') return null;
@@ -504,7 +514,7 @@ export function moodTarget(S) {
   if (free >= 4) m += 4;
   if (S.starvedWeeks > 0) m -= 25;
   if (S.feastWeeks > 0) m += 10;
-  m += trade(S).mood + bonus(S, 'song') + bonus(S, 'mood');
+  m += trade(S).mood + bonus(S, 'song') + bonus(S, 'mood') + relicBonus(S, 'mood') + (S.fairWeeks > 0 ? 8 : 0);
   // Grey-eyed wanderers inside the Reach unsettle folk, and so does the Wither on their doorsteps.
   if ((S.foes || []).some((f) => f.kind === 'processed' && inReach(S, Math.round(f.x), Math.round(f.y)))) m -= 8;
   const grey = S.buildings.filter((b) => withered(S, b.x, b.y)).length;
@@ -560,7 +570,7 @@ function restday(S) {
   if (share) {
     let g = 0;
     for (const b of S.buildings) if (b.kind === 'field' && !withered(S, b.x, b.y)) { const l = working(b); if (l) g += l.grain * st * share * fitness(b) * tools(S); }
-    g = Math.round(g * tradeBoost(S, 'farm'));
+    g = Math.round(g * tradeBoost(S, 'farm') * (1 + relicBonus(S, 'farm')));
     if (g > 0) { S.grain += g; S.totals.harvest += g; if (share === 1) note(S, `Harvest: ${g} grain gathered.`, 'good', 'harvest'); }
   }
   // Timber.
@@ -574,10 +584,15 @@ function restday(S) {
   // Stone.
   let sn = 0;
   for (const b of S.buildings) if (b.kind === 'quarry') { const l = working(b); if (l) sn += l.stone * st * (winter ? 0.5 : 1) * fitness(b) * tools(S); }
-  sn = Math.round(sn * tradeBoost(S, 'stone'));
+  sn = Math.round(sn * tradeBoost(S, 'stone') * (1 + relicBonus(S, 'stone')));
   S.stone += sn; S.totals.stone += sn;
+  // Ore from the mines.
+  let ore = 0;
+  for (const b of S.buildings) if (b.kind === 'mine') { const l = working(b); if (l) ore += l.ore * st * (winter ? 0.6 : 1) * fitness(b) * tools(S); }
+  ore = Math.round(ore * tradeBoost(S, 'mine'));
+  S.ore = (S.ore || 0) + ore; S.totals.ore = (S.totals.ore || 0) + ore;
   // Taxes, more with a market, into a chest that holds only so much.
-  const tx = Math.round(S.people * TAX[S.tax].perHead * (0.6 + S.mood / 250) * (1 + trade(S).trade));
+  const tx = Math.round(S.people * TAX[S.tax].perHead * (0.6 + S.mood / 250) * (1 + trade(S).trade + relicBonus(S, 'tithe')));
   S.crowns += tx; S.totals.taxes += tx;
   // Trade at the dock.
   const sea = Math.round(seaTrade(S) * tradeBoost(S, 'sea'));
@@ -622,6 +637,7 @@ function restday(S) {
   trimBands(S);
   if (S.people <= 0) { S.people = 0; S.phase = 'lost'; note(S, 'The last of your folk have gone.', 'bad', 'lost'); }
   threatsWeekly(S);
+  weeklyWonders(S);
   checkTitles(S);
   // A word from one of the heroes on the first Restday of each season, in turn.
   if (m % 3 === 0 && S.day % DAYS_PER_MONTH < 7) heroWord(S);
@@ -679,6 +695,7 @@ export const TRADES = {
   farm: { name: 'Farmer', work: 'Farming', at: ['field'], calling: 'farmhands' },
   wood: { name: 'Woodcutter', work: 'Felling timber', at: ['woodcut'], calling: 'woodcutters' },
   stone: { name: 'Quarryman', work: 'Cutting stone', at: ['quarry'], calling: 'quarrymen' },
+  mine: { name: 'Miner', work: 'Digging ore', at: ['mine'], calling: 'quarrymen' },
   hunt: { name: 'Hunter', work: 'Hunting', at: ['lodge'], calling: 'hunters' },
   sea: { name: 'Dockhand', work: 'Working the dock', at: ['dock'], calling: 'dockhands' },
   scout: { name: 'Scout', work: 'Keeping watch', at: ['roofs'], calling: 'scouts' },
@@ -686,8 +703,10 @@ export const TRADES = {
   mend: { name: 'Mender', work: 'Tending the hurt', at: ['keepers'], calling: 'wardens' },
   hand: { name: 'Hand', work: 'Carrying and keeping', at: ['granary', 'counting', 'market', 'hall'], calling: 'farmhands' },
 };
-export const TRADE_ORDER = ['farm', 'wood', 'stone', 'hunt', 'sea', 'scout', 'smith', 'mend', 'hand'];
+export const TRADE_ORDER = ['farm', 'wood', 'stone', 'mine', 'hunt', 'sea', 'scout', 'smith', 'mend', 'hand'];
 export const SKILL_XP = [0, 8, 20, 40, 70, 110];
+export const MASTER_TEACHES = 4; // an expert or master teaches
+export const teaches = (S, t) => (S.folk || []).some((p) => !p.band && !p.practise && p.trade === t && skillOf(p, t) >= MASTER_TEACHES);
 export const SKILL_NAMES = ['Novice', 'Apprentice', 'Journeyman', 'Skilled', 'Expert', 'Master'];
 export const levelOf = (xp) => { let l = 0; for (let i = 0; i < SKILL_XP.length; i++) if ((xp || 0) >= SKILL_XP[i]) l = i; return l; };
 export const skillOf = (p, t) => levelOf(p.xp && p.xp[t]);
@@ -752,7 +771,10 @@ export function syncFolk(S) {
 // Each day: work and practice make folk better at their trade; bands drill in their calling's trade.
 function folkDaily(S) {
   syncFolk(S);
+  // a master at work teaches the others in that trade: they learn half again as fast
+  const masters = new Set(S.folk.filter((p) => !p.band && !p.practise && p.trade !== 'idle' && skillOf(p, p.trade) >= MASTER_TEACHES).map((p) => p.trade));
   for (const p of S.folk) {
+    if (!p.band && p.trade !== 'idle' && masters.has(p.trade) && skillOf(p, p.trade) < MASTER_TEACHES) { gain(S, p, p.trade, (p.practise ? 2.5 : 0.6) * 1.5); continue; }
     if (p.band) { const b = S.bands.find((o) => o.id === p.band); const t = TRADE_ORDER.find((k) => TRADES[k].calling === (b && b.calling)) || 'farm'; gain(S, p, t, b && b.train > 0 ? 1.5 : 0.3); continue; }
     if (p.trade === 'idle') continue;
     gain(S, p, p.trade, p.practise ? 2.5 : 0.6);
@@ -904,6 +926,17 @@ export const EYRIE = { base: 24, perYear: 3, reward: 80 };
 // Old holds from before the Reach was lost, each guarded by stone golems. They never leave their walls.
 // Breaking one gives its cut stone and old crowns. Only forged steel bites stone, so bands without a forge-yard fight at half. All drafts.
 export const HOLD = { base: 34, perYear: 3, crowns: 60, stone: 120, golems: 3, unforged: 0.5 };
+// What the old holds keep: each broken hold gives up one relic with a lasting gift. Names are drafts.
+export const RELICS = {
+  horn: { name: 'The Warden\u2019s Horn', text: 'Bands fight a tenth harder.', key: 'bands', v: 0.1 },
+  plough: { name: 'The First Plough', text: 'Fields bring in a tenth more.', key: 'farm', v: 0.1 },
+  level: { name: 'The Stonewright\u2019s Level', text: 'Quarries cut a fifth more stone.', key: 'stone', v: 0.2 },
+  charter: { name: 'The Old Charter', text: 'Tithe is a tenth higher.', key: 'tithe', v: 0.1 },
+  lamp: { name: 'The Ember Lamp', text: 'The Wither is held off a little in every season.', key: 'ward', v: 0.06 },
+  bell: { name: 'The Gathering Bell', text: 'Folk are a little gladder.', key: 'mood', v: 4 },
+};
+export const RELIC_ORDER = ['horn', 'plough', 'level', 'charter', 'lamp', 'bell'];
+export const relicBonus = (S, key) => (S.relics || []).reduce((a, r) => a + (RELICS[r] && RELICS[r].key === key ? RELICS[r].v : 0), 0);
 export const holdsLeft = (S) => (S.holds || []).filter((h) => !h.cleared).length;
 export const holdPower = (S) => HOLD.base + HOLD.perYear * (S.year - 1);
 export function setupHolds(S) {
@@ -919,7 +952,8 @@ export function setupHolds(S) {
     let j = Math.floor(r() * spots.length);
     for (let tries = 0; tries < 30 && S.holds.some((h) => Math.hypot(h.x - spots[j][0], h.y - spots[j][1]) < 9); tries++) j = Math.floor(r() * spots.length);
     const [x, y] = spots.splice(j, 1)[0];
-    S.holds.push({ id: S.unitId++, x, y, cleared: false });
+    const left = RELIC_ORDER.filter((k) => !S.holds.some((h) => h.relic === k));
+    S.holds.push({ id: S.unitId++, x, y, cleared: false, relic: left[Math.floor(r() * left.length)] });
   }
 }
 function setupThreats(S) {
@@ -964,14 +998,15 @@ export const GEAR = {
   arms: { name: 'Arms', tiers: [
     { name: 'Pitchforks and clubs', pow: 1, text: 'What folk brought from home.' },
     { name: 'Spears', pow: 1.25, cost: { crowns: 30, timber: 15 }, text: 'Ash spears from the woodcutters.' },
-    { name: 'Iron spears and axes', pow: 1.55, cost: { crowns: 60, timber: 10, stone: 20 }, forge: 0, text: 'Iron heads from a forge-yard. Bites stone.' },
-    { name: 'Erwin\u2019s steel', pow: 1.9, cost: { crowns: 120, timber: 10, stone: 40 }, forge: 1, text: 'Steel that never breaks, from a smithy row.' },
+    { name: 'Iron spears and axes', pow: 1.55, cost: { crowns: 60, timber: 10, ore: 15 }, forge: 0, text: 'Iron heads from a forge-yard. Bites stone.' },
+    { name: 'Erwin\u2019s steel', pow: 1.9, cost: { crowns: 120, timber: 10, ore: 30 }, forge: 1, text: 'Steel that never breaks, from a smithy row.' },
+    { name: 'Star-iron blades', pow: 2.4, cost: { crowns: 150, timber: 0, ore: 10 }, forge: 1, star: true, text: 'Forged from the fallen star. Only one band can carry them.' },
   ] },
   armour: { name: 'Armour', tiers: [
     { name: 'Homespun', hurt: 1, text: 'Wool and leather aprons.' },
     { name: 'Padded jerkins', hurt: 0.8, cost: { crowns: 25, timber: 10 }, text: 'Quilted coats that take a blow.' },
-    { name: 'Mail shirts', hurt: 0.62, cost: { crowns: 70, timber: 0, stone: 30 }, forge: 0, text: 'Riveted rings from a forge-yard.' },
-    { name: 'Plate and helms', hurt: 0.45, cost: { crowns: 140, timber: 0, stone: 50 }, forge: 2, text: 'Full plate from a great forge.' },
+    { name: 'Mail shirts', hurt: 0.62, cost: { crowns: 70, timber: 0, ore: 20 }, forge: 0, text: 'Riveted rings from a forge-yard.' },
+    { name: 'Plate and helms', hurt: 0.45, cost: { crowns: 140, timber: 0, ore: 35 }, forge: 2, text: 'Full plate from a great forge.' },
   ] },
   kit: { name: 'Boots and packs', tiers: [
     { name: 'Bare feet and bundles', speed: 1, text: 'They walk where they must.' },
@@ -993,13 +1028,14 @@ export const bandPower = (S, b, vs = null) => {
   const C = callingOf(b);
   const forest = inForest(S, b.x, b.y) ? 1 + bonus(S, 'forest') + (C.forest || 0) : 1;
   const against = vs ? (C.vs[vs] || 1) * (vs === 'hold' && !breaksStone(S, b) ? HOLD.unforged : 1) : 1;
-  return b.men * BAND.each * (1 + 2 * bonus(S, 'tools')) * (0.4 + 0.6 * b.hp / 100) * forest * (gearOf(b, 'arms').pow || 1) * (C.pow || 1) * rankOf(b).pow * (1 + 0.05 * bandSkill(S, b)) * against;
+  return b.men * BAND.each * (1 + 2 * bonus(S, 'tools')) * (0.4 + 0.6 * b.hp / 100) * forest * (gearOf(b, 'arms').pow || 1) * (C.pow || 1) * rankOf(b).pow * (1 + 0.05 * bandSkill(S, b)) * (1 + relicBonus(S, 'bands')) * against;
 };
 // Why a band can't take the next step of a kind of gear, or ''.
 export function gearWhyNot(S, b, slot) {
   const lv = (b.gear && b.gear[slot]) || 0, next = GEAR[slot].tiers[lv + 1];
   if (!next) return 'The best there is.';
   if (b.train > 0) return 'Still training.';
+  if (next.star && !(S.starIron > 0)) return S.starUsed ? 'Only one band can carry it.' : 'Needs star-iron from a fallen star.';
   if (next.forge != null) { const f = S.buildings.find((o) => o.kind === 'forge' && (o.work <= 0 || o.level > 0)); const fl = f ? (f.work <= 0 ? f.level : f.level - 1) : -1; if (fl < next.forge) return `Needs a ${BUILDINGS.forge.levels[next.forge].name.toLowerCase()}.`; }
   if (next.market && !S.buildings.some((o) => o.kind === 'market' && (o.work <= 0 || o.level > 0))) return 'Needs a market.';
   if (!canAfford(S, next.cost)) return 'Not enough in the stores.';
@@ -1010,6 +1046,7 @@ export function upgradeGear(S, b, slot) {
   b.gear = { arms: 0, armour: 0, kit: 0, ...(b.gear || {}) };
   const next = GEAR[slot].tiers[b.gear[slot] + 1];
   pay(S, next.cost);
+  if (next.star) { S.starIron = 0; S.starUsed = true; }
   b.gear[slot]++;
   note(S, `${b.name} now has ${next.name.toLowerCase()}.`, 'info', 'upgrade');
   return true;
@@ -1142,6 +1179,7 @@ function assaultHold(S, b, h) {
     b.hp = Math.max(10, b.hp - Math.round(45 * bandHurt(b)));
     S.crowns += HOLD.crowns; clampCrowns(S); S.stone += HOLD.stone; S.totals.stone += HOLD.stone;
     note(S, `${side.length > 1 ? 'Your bands' : b.name} broke the stone golems at the old hold, and brought back ${HOLD.stone} cut stone and ${HOLD.crowns} old crowns.`, 'good', 'eyrie');
+    if (h.relic && RELICS[h.relic] && !S.relics.includes(h.relic)) { S.relics.push(h.relic); S.scenes.push({ kind: 'relic', relic: h.relic }); note(S, `In the hold's vault: ${RELICS[h.relic].name}. ${RELICS[h.relic].text}`, 'good', 'title'); }
     if (S.heroes.erwin) { note(S, 'Erwin: \u201cThat\u2019s good old stone. Whoever built that hold knew their trade.\u201d', 'hero', null, 'erwin-hold'); S.log[S.log.length - 1].hero = 'erwin'; }
   } else {
     b.hp = Math.max(5, b.hp - Math.round(55 * bandHurt(b)));
@@ -1175,6 +1213,7 @@ function unitsDaily(S) {
       if (there) {
         if (b.goal && b.goal.kind === 'eyrie') { const e = S.eyries.find((o) => o.id === b.goal.id); if (e && !e.cleared) assault(S, b, e); }
         if (b.goal && b.goal.kind === 'hold') { const h = S.holds.find((o) => o.id === b.goal.id); if (h && !h.cleared) assaultHold(S, b, h); }
+        if (b.goal && b.goal.kind === 'star') { starReached(S, b); const k2 = keepOf(S); b.goal = null; b.tx = k2.x + 1; b.ty = k2.y + 2.2; }
         if (b.tx != null && Math.hypot(b.x - b.tx, b.y - b.ty) < 0.01) { b.tx = null; b.ty = null; }
       }
     }
@@ -1218,7 +1257,7 @@ function threatsWeekly(S) {
   const m = monthOf(S);
   const r = rng(S.seed * 7 + S.year * 1000 + S.day);
   // The Wither: creeps in autumn and winter; Simonus's song pushes it back in spring and summer.
-  const song = bonus(S, 'song'), ward = bonus(S, 'ward');
+  const song = bonus(S, 'song'), ward = bonus(S, 'ward') + relicBonus(S, 'ward');
   const before = witherDepth(S);
   for (let y = 0; y < MAP_H; y++) {
     let d = S.wither[y];
@@ -1237,6 +1276,7 @@ function threatsWeekly(S) {
     targets.sort((a, b) => Math.hypot(a.x - e.x, a.y - e.y) - Math.hypot(b.x - e.x, b.y - e.y));
     const t = targets[Math.floor(r() * Math.min(3, targets.length))];
     const n = 3 + 2 * S.year + Math.floor(r() * 3);
+    if (S.papers > 0) { S.papers--; S.raidIn = 7 * Math.max(4, 8 - S.year); note(S, 'A flock set out, read Pike\u2019s papers nailed to the eyrie post, and went elsewhere.', 'good', 'coin'); S.log[S.log.length - 1].hero = 'pike'; return; }
     S.foes.push({ id: S.unitId++, kind: 'augers', n, x: e.x + 0.5, y: e.y + 0.5, ox: e.x + 0.5, oy: e.y + 0.5, target: t.id, from: e.id });
     S.raidIn = 7 * Math.max(4, 8 - S.year) + Math.floor(r() * 2) * 7;
     const eta = Math.ceil(Math.hypot(t.x - e.x, t.y - e.y) / FOES.augers.speed);
@@ -1251,6 +1291,99 @@ function threatsWeekly(S) {
     const x = MAP_W - 1;
     S.foes.push({ id: S.unitId++, kind: 'processed', n: 2 + Math.floor(r() * 3) + Math.floor(S.year / 2), x, y, ox: x, oy: y });
   }
+}
+
+
+// ---------- hero tasks, the falling star and the harvest fair ----------
+// Each settled hero asks one deed a year. Progress counts from when it was asked. All drafts.
+export const TASKS = {
+  erwin: { text: 'Arm a band with iron or better.', goal: 1, count: (S) => S.bands.filter((b) => (b.gear && b.gear.arms) >= 2).length, reward: { crowns: 120, ore: 20 }, done: 'Good iron in good hands. Take this for the next batch.' },
+  pike: { text: 'Hold 600 crowns at once.', goal: 600, count: (S) => Math.round(S.crowns), base: false, reward: { papers: 1 }, done: 'Here: papers that say a flock already raided you this season. The next one will turn away.' },
+  fox: { text: 'Drive off two flocks of Augers.', goal: 2, count: (S) => S.life.turned, reward: { crowns: 140 }, done: 'Two flocks, two nests\\u2019 worth of shiny things. I took the liberty.' },
+  simonus: { text: 'Hold a feast at the keep.', goal: 1, count: (S) => S.life.feasts, reward: { fair: 4 }, done: 'They\\u2019re still singing in the lanes. I\\u2019ll keep them at it a while.' },
+  gideon: { text: 'Bring in 150 timber.', goal: 150, count: (S) => S.totals.timber, reward: { grain: 80, crowns: 60 }, done: 'The forest gave plenty this year. So did the hunt.' },
+  gerren: { text: 'Bring six grey wanderers home.', goal: 6, count: (S) => S.life.brought, reward: { heal: 1, crowns: 80 }, done: 'Six names remembered. That is worth more than I can give you, but here is something.' },
+};
+function offerTasks(S) {
+  for (const h of HERO_ORDER) {
+    if (!S.heroes[h] || !TASKS[h]) continue;
+    const t = S.tasks[h];
+    if (t && t.year === S.year) continue;
+    const T = TASKS[h];
+    S.tasks[h] = { year: S.year, base: T.base === false ? 0 : T.count(S), done: false };
+    note(S, `${HEROES[h].name} asks: ${T.text}`, 'hero');
+    S.log[S.log.length - 1].hero = h;
+  }
+}
+export function taskProgress(S, h) {
+  const t = S.tasks && S.tasks[h], T = TASKS[h];
+  if (!t || !T) return null;
+  return { text: T.text, goal: T.goal, n: Math.max(0, Math.min(T.goal, T.count(S) - t.base)), done: t.done, year: t.year };
+}
+function checkTasks(S) {
+  for (const h of Object.keys(S.tasks || {})) {
+    const t = S.tasks[h], T = TASKS[h];
+    if (!T || t.done || t.year !== S.year || !S.heroes[h]) continue;
+    if (T.count(S) - t.base < T.goal) continue;
+    t.done = true;
+    const R = T.reward;
+    if (R.crowns) { S.crowns += R.crowns; clampCrowns(S); }
+    if (R.ore) S.ore = (S.ore || 0) + R.ore;
+    if (R.grain) { S.grain += R.grain; clampGrain(S); }
+    if (R.papers) S.papers = (S.papers || 0) + 1;
+    if (R.fair) S.fairWeeks = (S.fairWeeks || 0) + R.fair;
+    if (R.heal) for (const b of S.bands) b.hp = 100;
+    S.life.tasks = (S.life.tasks || 0) + 1;
+    note(S, `${HEROES[h].name}: \u201c${T.done}\u201d`, 'hero', 'title', `${h}-task`);
+    S.log[S.log.length - 1].hero = h;
+  }
+}
+// The falling star: once in a campaign, from the second year, on a grey-season night. It lands on open ground,
+// and a band that reaches the crater brings back star-iron for one set of blades.
+export const STAR = { from: 2, chance: 0.08 };
+function starWatch(S) {
+  const m = monthOf(S);
+  if (S.star || S.starUsed || S.year < STAR.from || m < 6 || m > 10) return;
+  const r = rng(S.seed * 41 + S.year * 97 + S.day);
+  if (r() > STAR.chance) return;
+  const k = keepOf(S), spots = [];
+  for (let y = 1; y < MAP_H - 1; y++) for (let x = 1; x < MAP_W - 1; x++) { const t = tileAt(S, x, y), d = Math.hypot(x - k.x, y - k.y); if ((t === 'grass' || t === 'hill') && d >= 5 && d <= 12 && !buildingAt(S, x, y) && !withered(S, x, y)) spots.push([x, y]); }
+  if (!spots.length) return;
+  const [x, y] = spots[Math.floor(r() * spots.length)];
+  S.star = { id: S.unitId++, x, y, taken: false, day: S.day };
+  S.scenes.push({ kind: 'star' });
+  note(S, 'A star fell in the night and struck the land within sight of the keep. Something glints in the crater. Send a band to bring it back.', 'warn', 'title');
+}
+function starReached(S, b) {
+  if (!S.star || S.star.taken) return;
+  S.star.taken = true; S.starIron = 1;
+  note(S, `${b.name} brought back a lump of star-iron, still warm. A smithy row can forge it into blades for one band.`, 'good', 'eyrie');
+}
+// The harvest fair, on the first Restday of Greymarch: folk show their trades, the best of each is honoured and
+// learns from it, everyone works a little beside the best, and the Reach is gladder for a month.
+function harvestFair(S) {
+  if (S.fairYear === S.year || monthOf(S) !== 7 || S.people < 15) return;
+  S.fairYear = S.year;
+  const winners = [];
+  for (const t of TRADE_ORDER) {
+    const all = (S.folk || []).filter((p) => !p.band && p.trade === t);
+    if (all.length < 2) continue;
+    all.sort((a, c) => (c.xp[t] || 0) - (a.xp[t] || 0));
+    const w = all[0];
+    for (const p of all) gain(S, p, t, p === w ? 10 : 3);
+    winners.push({ trade: t, name: w.name, id: w.id });
+  }
+  S.fairWeeks = (S.fairWeeks || 0) + 4;
+  S.totals.fairs = (S.totals.fairs || 0) + 1;
+  S.scenes.push({ kind: 'fair', year: S.year, winners });
+  note(S, `The harvest fair: ${winners.length ? `${winners.length} trades showed their best` : 'games and dancing on the green'}. Folk are gladder for a month.`, 'good', 'feast');
+}
+function weeklyWonders(S) {
+  if (monthOf(S) === 0 || S.day < 7 || Object.keys(S.heroes).some((h) => !S.tasks[h] || S.tasks[h].year !== S.year)) offerTasks(S);
+  checkTasks(S);
+  starWatch(S);
+  harvestFair(S);
+  if (S.fairWeeks > 0) S.fairWeeks--;
 }
 
 // Saving and loading. A broken or foreign save gives null, and the caller starts fresh.
@@ -1268,6 +1401,11 @@ export function restore(text) {
     if (!['play', 'yearEnd', 'lost'].includes(S.phase)) return null;
     S.log ||= []; S.seen ||= {}; S.totals = { ...freshTotals(), ...(S.totals || {}) };
     if (!Number.isFinite(S.stone)) S.stone = 0;
+    if (!Number.isFinite(S.ore)) S.ore = 0;
+    if (!Array.isArray(S.relics)) S.relics = []; S.relics = S.relics.filter((r) => RELICS[r]);
+    if (!S.tasks || typeof S.tasks !== 'object') S.tasks = {};
+    if (S.star && !Number.isFinite(S.star.x)) S.star = null; if (S.star === undefined) S.star = null;
+    for (const k of ['starIron', 'fairYear', 'fairWeeks', 'papers']) if (!Number.isFinite(S[k])) S[k] = 0;
     if (!Number.isFinite(S.feastWeeks)) S.feastWeeks = 0;
     if (!Number.isFinite(S.feastSeason)) S.feastSeason = -1;
     for (const b of S.buildings) if (!Number.isFinite(b.cond)) b.cond = 100;
@@ -1280,9 +1418,10 @@ export function restore(text) {
     if (!Number.isFinite(S.unitId)) S.unitId = 1;
     if (!S.eyries.length && !S.wither.length) setupThreats(S);
     if (!Array.isArray(S.holds)) setupHolds(S);
+    for (const h of S.holds) if (!RELICS[h.relic]) { const left = RELIC_ORDER.filter((k) => !S.holds.some((o) => o.relic === k)); h.relic = left[h.id % left.length]; }
     if (!ROADS[S.road]) S.road = null;
     if (!Number.isInteger(S.title) || !TITLES[S.title]) S.title = 0;
-    S.scenes = Array.isArray(S.scenes) ? S.scenes.filter((x) => x && (x.kind === 'title' || x.kind === 'won')) : [];
+    S.scenes = Array.isArray(S.scenes) ? S.scenes.filter((x) => x && ['title', 'won', 'relic', 'star', 'fair'].includes(x.kind)) : [];
     S.life = { ...freshLife(), ...(S.life || {}) };
     S.won = !!S.won;
     S.bands = S.bands.filter((b) => Number.isFinite(b.x) && Number.isFinite(b.men));

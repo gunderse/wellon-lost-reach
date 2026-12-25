@@ -767,7 +767,7 @@ function bandXY(b) {
 }
 // Townsfolk going about the Reach: from home to their work in the morning, at work through the day, home at dusk.
 // Only the nearest few dozen are drawn. Each can be tapped. Their colours stand for their trade.
-const TRADE_COL = { farm: '#b08a3c', wood: '#5d7a35', stone: '#8a8780', hunt: '#4a6b3a', sea: '#3d6a8a', scout: '#3b3b48', smith: '#6b3a2a', mend: '#8a96a0', hand: '#9a6b4a', idle: '#a89a80' };
+const TRADE_COL = { farm: '#b08a3c', wood: '#5d7a35', stone: '#8a8780', mine: '#5a5550', hunt: '#4a6b3a', sea: '#3d6a8a', scout: '#3b3b48', smith: '#6b3a2a', mend: '#8a96a0', hand: '#9a6b4a', idle: '#a89a80' };
 const WALK = new Map();
 function folkSpots() {
   const homes = S.buildings.filter((b) => b.work <= 0 && (b.kind === 'cottage' || b.kind === 'keep'));
@@ -835,8 +835,11 @@ function drawWalker(c, w) {
   const bob = Math.abs(Math.sin((S.dayFrac || 0) * 60 + p.id)) * (w.dx ? 0.7 : 0);
   shadow(c, x, y, 3.2, 1.1);
   if (sel) { c.strokeStyle = '#f0c35c'; c.lineWidth = 1.4; c.beginPath(); c.ellipse(x, y, 5, 2, 0, 0, Math.PI * 2); c.stroke(); }
-  const im = walkerSprite(p.trade, p.practise);
-  c.save(); mirror(c, x, s); c.drawImage(im, x - 4.5, y - 17.5 - bob, 10, 18); c.restore();
+  const tn = p.trade === 'scout' ? 'fg-c-scouts' : p.trade === 'mine' ? 'fg-t-stone' : 'fg-t-' + (G.TRADES[p.trade] ? p.trade : 'hand');
+  c.save(); mirror(c, x, s);
+  if (!piece(c, tn, x, y + 1 - bob, 15)) { const im = walkerSprite(p.trade, p.practise); c.drawImage(im, x - 4.5, y - 17.5 - bob, 10, 18); }
+  if (p.practise) { c.fillStyle = '#f0c35c'; c.beginPath(); c.arc(x, y - 17 - bob, 1.3, 0, Math.PI * 2); c.fill(); }
+  c.restore();
 }
 function unitProps(list) {
   const now = performance.now() / 1000;
@@ -849,6 +852,7 @@ function unitProps(list) {
     const px = h.x * TILE, py = h.y * TILE;
     list.push({ x: px + TILE / 2, foot: py + TILE - 4, fn: (c) => drawHold(c, px, py, h, now) });
   }
+  if (S.star) { const st = S.star, px = st.x * TILE, py = st.y * TILE; list.push({ x: px + TILE / 2, foot: py + TILE - 4, fn: (c) => drawStar(c, px, py, st, now) }); }
   S.bands.forEach((b, i) => {
     const [wx, wy] = bandXY(b);
     list.push({ x: wx, foot: wy, fn: (c) => drawBand(c, wx, wy, b, BAND_COL[i % 3]) });
@@ -906,6 +910,11 @@ function drawHold(c, px, py, h, now) {
     if (g) { const gh = 24, gw = gh * g.naturalWidth / g.naturalHeight; const gx = cx + (i ? 14 : -14); shadow(c, gx, by + 3, 7, 2); c.drawImage(g, gx - gw / 2 + sway, by + 3 - gh, gw, gh); }
   }
   else { c.fillStyle = 'rgba(245,236,214,.9)'; c.font = '700 9px Nunito, sans-serif'; c.textAlign = 'center'; c.fillText('broken', cx, by + 12); }
+}
+function drawStar(c, px, py, st, now) {
+  const cx = px + TILE / 2, by = py + TILE - 4;
+  if (!pieceW(c, 'lr-crater', cx, by + 6, TILE * 1.3)) { c.fillStyle = 'rgba(30,20,12,.55)'; c.beginPath(); c.ellipse(cx, by - 3, 18, 7, 0, 0, Math.PI * 2); c.fill(); }
+  if (!st.taken) { const a = 0.5 + 0.5 * Math.sin(now * 3); c.fillStyle = `rgba(255,236,170,${0.35 + 0.5 * a})`; c.beginPath(); c.arc(cx, by - 6, 3 + a * 2, 0, Math.PI * 2); c.fill(); }
 }
 function bird(c, x, y, w, t) {
   const f = Math.sin(t) * w * 0.45;
@@ -973,9 +982,10 @@ function drawBand(c, wx, wy, b, col) {
   if (sel || sendArm === b.id) { c.strokeStyle = '#f0c35c'; c.lineWidth = 2; c.beginPath(); c.ellipse(wx, wy, 14, 5, 0, 0, Math.PI * 2); c.stroke(); }
   shadow(c, wx, wy, 11, 3);
   const n = Math.min(4, Math.ceil(b.men / 2));
-  if (art('fg-militia')) {
+  const fig = art('fg-c-' + (b.calling || 'farmhands')) ? 'fg-c-' + (b.calling || 'farmhands') : 'fg-militia';
+  if (art(fig)) {
     c.save(); mirror(c, wx, faceOf('b' + b.id, moveDx(b, b.tx)));
-    for (let i = 0; i < Math.min(3, n); i++) { const x = wx + (i - 1) * 7 + 2, y = wy - (i % 2) * 2; piece(c, 'fg-militia', x, y + 1, 22, null, false); }
+    for (let i = 0; i < Math.min(3, n); i++) { const x = wx + (i - 1) * 7 + 2, y = wy - (i % 2) * 2; piece(c, fig, x, y + 1, 22, null, false); }
     c.restore();
   } else for (let i = 0; i < n; i++) {
     const x = wx + (i - (n - 1) / 2) * 6, y = wy - (i % 2) * 2;
@@ -1012,7 +1022,7 @@ function bandGhost(c, wx, wy, b, col) {
   const k = G.keepOf(S), sel = popUnit && popUnit.type === 'band' && popUnit.id === b.id;
   if (!sel && b.train <= 0 && b.hp >= 60 && Math.hypot(b.x - k.x - 1, b.y - k.y - 2.2) < 0.6) return;
   c.save(); c.translate(wx, wy); c.scale(1.1, 1.1); c.translate(-wx, -wy);
-  tag(c, wx + 2, wy - 40, `${b.name.replace(/^The /, '')} · ${b.men}${b.train > 0 ? ` · training ${b.train}d` : b.hp < 60 ? ' · hurt' : ''}`, b.train > 0 ? '#6b5636' : col);
+  tag(c, wx + 2, wy - 40 - (S.bands.indexOf(b) % 3) * 13, `${b.name.replace(/^The /, '')} · ${b.men}${b.train > 0 ? ` · training ${b.train}d` : b.hp < 60 ? ' · hurt' : ''}`, b.train > 0 ? '#6b5636' : col);
   c.restore();
 }
 function propsFor(kind, tx, ty, list) {
@@ -1189,7 +1199,9 @@ for (const n of ['hs-pine', 'hs-pine2', 'fx-pebbles', 'fx-tuft', 'fg-militia', '
   'lr-dock', 'lr-dock2', 'lr-dock3', 'lr-roofs', 'lr-roofs2', 'lr-roofs3', 'lr-hall', 'lr-hall2', 'lr-hall3', 'lr-site', 'lr-eyrie', 'lr-eyrie2',
   'lr-auger-fly', 'lr-auger-fly2', 'lr-scaffold', 'lr-deadpine', 'lr-deadtree', 'lr-snowpine', 'lr-rocks', 'lr-banner-blue', 'lr-banner-red', 'lr-banner-green',
   'lr-feast', 'lr-stooks', 'fg-golem', 'lr-lodge', 'lr-lodge2', 'lr-lodge3', 'lr-keepers', 'lr-keepers2', 'lr-keepers3',
-  'lr-hold', 'lr-hold2', 'lr-holdstone', 'lr-fd-tilled', 'lr-fd-young', 'lr-fd-ripe', 'lr-fd-stubble']) { const im = new Image(); im.src = `art/${n}.webp`; im.onload = artLoaded; ART[n] = im; }
+  'lr-hold', 'lr-hold2', 'lr-holdstone', 'lr-fd-tilled', 'lr-fd-young', 'lr-fd-ripe', 'lr-fd-stubble', 'lr-crater',
+  ...['farmhands', 'woodcutters', 'quarrymen', 'hunters', 'dockhands', 'scouts', 'smiths', 'wardens'].map((k) => 'fg-c-' + k),
+  ...['farm', 'wood', 'stone', 'hunt', 'sea', 'smith', 'mend', 'hand'].map((k) => 'fg-t-' + k)]) { const im = new Image(); im.src = `art/${n}.webp`; im.onload = artLoaded; ART[n] = im; }
 // once every painted piece is in, the side panel's icons are drawn again with them
 let artLeft = 0, rosterTimer = 0;
 function artLoaded() { dirty = true; if (--artLeft <= 0 && typeof buildRoster === 'function') { clearTimeout(rosterTimer); rosterTimer = setTimeout(() => { ICONS.clear(); buildRoster(); if (S) panel(); }, 50); } }
@@ -1228,10 +1240,14 @@ const BART = {
   counting: ['lr-counting', 'lr-counting2', 'lr-counting3'], market: ['lr-market', 'lr-market2', 'lr-market3'], forge: ['lr-forge', 'lr-forge2', 'lr-forge3'],
   dock: ['lr-dock', 'lr-dock2', 'lr-dock3'], roofs: ['lr-roofs', 'lr-roofs2', 'lr-roofs3'], hall: ['lr-hall', 'lr-hall2', 'lr-hall3'],
   lodge: ['lr-lodge', 'lr-lodge2', 'lr-lodge3'], keepers: ['lr-keepers', 'lr-keepers2', 'lr-keepers3'],
+  mine: ['lr-mine', 'lr-mine2', 'lr-mine3'],
 };
+// stand-ins until the painted mine comes: the quarry's pieces, greyed
+const MINE_STANDIN = ['lr-quarry', 'lr-quarry2', 'lr-quarry3'];
 const STAND_IN = {};
 function paintedBuilding(c, kind, level, px, py, m) {
-  const n = BART[kind] && BART[kind][level];
+  let n = BART[kind] && BART[kind][level];
+  if (kind === 'mine' && !art(n)) { const g = greyed(MINE_STANDIN[level], false); if (g) { const w = TILE * [1.2, 1.3, 1.4][level], h = w * g.height / g.width; c.drawImage(g, px + TILE / 2 - w / 2, py + TILE + 3 - h, w, h); return true; } n = null; }
   if (!n || kind === 'field') return false;
   const sz = G.sizeOf(kind);
   const w = kind === 'keep' ? TILE * 2.15 : TILE * [1.2, 1.3, 1.4][level];
@@ -1295,7 +1311,7 @@ function hud() {
   const f = G.foodLasts(S);
   const cc = G.chest(S);
   setChip('c-crowns', S.crowns, '', S.crowns >= cc ? 'warn' : '');
-  setChip('c-stone', S.stone);
+  setChip('c-stone', S.stone, S.ore || S.buildings.some((b) => b.kind === 'mine') ? fmt(S.ore || 0) : '');
   setChip('c-grain', S.grain, '/' + fmt(cap), S.grain <= 0 ? 'bad' : !f.enough && G.weeksOfFood(S) < 6 ? 'warn' : S.grain >= cap ? 'warn' : '');
   setChip('c-timber', S.timber);
   setChip('c-people', S.people, '/' + beds, S.people >= beds ? 'warn' : '');
@@ -1364,7 +1380,12 @@ function costLine(cost, short) {
   d.append(c);
   if (cost.timber) { const t = el('span', short && S.timber < cost.timber ? 'short' : null); t.append(el('i', 'ico timber'), ' ' + cost.timber); d.append(t); }
   if (cost.stone) { const t = el('span', short && S.stone < cost.stone ? 'short' : null); t.append(el('i', 'ico stone'), ' ' + cost.stone); d.append(t); }
+  if (cost.ore) { const t = el('span', short && (S.ore || 0) < cost.ore ? 'short' : null); t.append(oreIcon(), ' ' + cost.ore); d.append(t); }
   return d;
+}
+function oreIcon() {
+  if (art('ic-ore')) { const im = document.createElement('img'); im.src = `art/${'ic-ore'}.webp`; im.alt = 'ore'; return im; }
+  return el('i', 'ico ore');
 }
 function stat(label, value) { const s = el('div', 'stat'); s.append(el('span', null, label), el('b', null, value)); return s; }
 
@@ -1380,7 +1401,7 @@ function showPop(cls, nodes) {
 function targetBox() {
   const u = popUnit && unitOf(popUnit);
   if (u) {
-    const fixed = popUnit.type === 'eyrie' || popUnit.type === 'hold';
+    const fixed = popUnit.type === 'eyrie' || popUnit.type === 'hold' || popUnit.type === 'star';
     const wp = popUnit.type === 'folk' ? WALK.get(u.id) : null;
     if (popUnit.type === 'folk' && !wp) return null;
     const [wx, wy] = wp || (fixed ? [(u.x + 0.5) * TILE, (u.y + 1) * TILE - 4] : popUnit.type === 'band' ? bandXY(u) : lerp(u));
@@ -1472,13 +1493,13 @@ function openPop(x, y) {
   popFor = { x, y }; sel = { x, y }; popUnit = null; popPin = null; dirty = true;
   renderPop();
 }
-const unitOf = (u) => (u.type === 'folk' ? (S.folk || []).find((p) => p.id === u.id) : u.type === 'band' ? S.bands.find((b) => b.id === u.id) : u.type === 'foe' ? S.foes.find((f) => f.id === u.id) : u.type === 'hold' ? (S.holds || []).find((h) => h.id === u.id) : S.eyries.find((e) => e.id === u.id));
+const unitOf = (u) => (u.type === 'star' ? (S.star && S.star.id === u.id ? S.star : null) : u.type === 'folk' ? (S.folk || []).find((p) => p.id === u.id) : u.type === 'band' ? S.bands.find((b) => b.id === u.id) : u.type === 'foe' ? S.foes.find((f) => f.id === u.id) : u.type === 'hold' ? (S.holds || []).find((h) => h.id === u.id) : S.eyries.find((e) => e.id === u.id));
 function openUnit(type, id) { popUnit = { type, id }; popFor = null; sel = null; popPin = null; dirty = true; renderPop(); }
 function renderPop() {
   if (popUnit && S) {
     const u = unitOf(popUnit);
     if (!u) { closePop(); return; }
-    return popUnit.type === 'folk' ? folkPop(u) : popUnit.type === 'band' ? bandPop(u) : popUnit.type === 'foe' ? foePop(u) : popUnit.type === 'hold' ? holdPop(u) : eyriePop(u);
+    return popUnit.type === 'star' ? starPop(u) : popUnit.type === 'folk' ? folkPop(u) : popUnit.type === 'band' ? bandPop(u) : popUnit.type === 'foe' ? foePop(u) : popUnit.type === 'hold' ? holdPop(u) : eyriePop(u);
   }
   if (!popFor || !S) return;
   const { x, y } = popFor;
@@ -1494,7 +1515,7 @@ function renderPop() {
 function whatItDoes(kind, L) {
   return kind === 'field' ? `${L.grain} grain a week at harvest` : kind === 'cottage' ? `${L.beds} beds` : kind === 'granary' ? `Holds ${L.store} grain`
     : kind === 'woodcut' ? `${L.timber} timber a week` : kind === 'quarry' ? `${L.stone} stone a week` : kind === 'counting' ? `Holds ${fmt(L.chest)} crowns more`
-    : kind === 'market' ? `Tithe up by ${Math.round(L.trade * 100)} in 100`
+    : kind === 'market' ? `Tithe up by ${Math.round(L.trade * 100)} in 100` : kind === 'mine' ? `${L.ore} ore a week`
     : kind === 'forge' ? `Tools: ${Math.round(L.tools * 100)} in 100 more from fields, woodcutters and quarries` : kind === 'dock' ? `${L.sea} crowns a week from trade`
     : kind === 'roofs' ? `The Reach reaches ${L.watch} further` : kind === 'hall' ? `Folk gladder by ${L.song}; settlers come faster`
     : kind === 'lodge' ? `Timber up by ${Math.round(L.woods * 100)} in 100, ${L.hunt} grain of game a week, bands stronger in forest`
@@ -1502,7 +1523,7 @@ function whatItDoes(kind, L) {
 }
 function shortWhat(kind, L) {
   return kind === 'field' ? `Harvest: ${L.grain} a week` : kind === 'cottage' ? `${L.beds} beds` : kind === 'granary' ? `Holds ${L.store}`
-    : kind === 'woodcut' ? `${L.timber} timber a week` : kind === 'quarry' ? `${L.stone} stone a week` : kind === 'counting' ? `Holds ${L.chest} more`
+    : kind === 'woodcut' ? `${L.timber} timber a week` : kind === 'quarry' ? `${L.stone} stone a week` : kind === 'mine' ? `${L.ore} ore a week` : kind === 'counting' ? `Holds ${L.chest} more`
     : kind === 'market' ? 'More tithe' : G.BUILDINGS[kind].quarter ? `${G.HEROES[G.BUILDINGS[kind].hero].name} settles here` : '';
 }
 let buildTab = 'b';
@@ -1726,7 +1747,8 @@ function attackBody(T, stats) {
   const body = el('div', 'body');
   const R = bandRows(T);
   const cmp = el('p', 'cmp');
-  if (!T.done && R.readyN) { const ok = R.together >= T.power; cmp.className = 'cmp ' + (ok ? 'ok' : 'no'); cmp.textContent = `Ready bands together: ${Math.round(R.together)} against ${Math.round(T.power)}${ok ? '' : '. Not enough yet.'}`; }
+  if (T.noFight) cmp.textContent = T.done ? T.doneText : T.note;
+  else if (!T.done && R.readyN) { const ok = R.together >= T.power; cmp.className = 'cmp ' + (ok ? 'ok' : 'no'); cmp.textContent = `Ready bands together: ${Math.round(R.together)} against ${Math.round(T.power)}${ok ? '' : '. Not enough yet.'}`; }
   else cmp.textContent = T.done ? T.doneText : T.note;
   body.append(stats, R.wrap, cmp);
   const acts = el('div', 'acts');
@@ -1760,9 +1782,15 @@ function eyriePop(e) {
   const T = { goal: { kind: 'eyrie', id: e.id }, vs: 'eyrie', x: e.x + 0.5, y: e.y + 1.1, power: G.eyriePower(S), toward: 'on the eyrie', done: e.cleared, doneText: 'The flock is scattered. No more raids from here.', note: 'Augers raid from here. Send bands together to break it.' };
   showPop('bld atk', [header('Auger eyrie', e.cleared ? 'Broken' : 'Raiders\u2019 nest'), attackBody(T, st2)]);
 }
+function starPop(st) {
+  const st2 = el('div', 'stats two');
+  st2.append(stat('Fallen', st.taken ? 'Taken home' : 'Still glinting'), stat('Star-iron', S.starUsed ? 'Forged' : S.starIron ? 'At the keep' : st.taken ? 'At the keep' : 'In the crater'));
+  const T = { goal: { kind: 'star', id: st.id }, vs: null, x: st.x + 0.5, y: st.y + 1, power: 0, toward: 'to the crater', done: st.taken, doneText: 'The crater is empty now. A smithy row can forge the star-iron into blades for one band.', note: 'No foe here, only a long walk. Send any band to bring the star-iron home.', noFight: true };
+  showPop('bld atk', [header('The fallen star', st.taken ? 'Empty crater' : 'Star-iron'), attackBody(T, st2)]);
+}
 function holdPop(h) {
   const st2 = el('div', 'stats two');
-  st2.append(stat('Strength', h.cleared ? 'Broken' : String(G.holdPower(S))), stat('Holds', h.cleared ? 'Taken' : `${G.HOLD.stone} stone, ${G.HOLD.crowns} crowns`));
+  st2.append(stat('Strength', h.cleared ? 'Broken' : String(G.holdPower(S))), stat('Its vault', h.cleared ? (G.RELICS[h.relic] ? G.RELICS[h.relic].name : 'Empty') : 'A relic and stone'));
   const T = { goal: { kind: 'hold', id: h.id }, vs: 'hold', x: h.x + 0.5, y: h.y + 1.1, power: G.holdPower(S), toward: 'on the old hold', done: h.cleared, doneText: 'The golems are rubble. Its stone went into the Reach.', note: 'Golems never leave it. Bands without iron arms fight them at half.' };
   showPop('bld atk', [header('Old hold', h.cleared ? 'Broken' : 'Stone golems'), attackBody(T, st2)]);
 }
@@ -1828,6 +1856,7 @@ function pickUnit(sx, sy) {
   for (const e of S.eyries) test('eyrie', e.id, (e.x + 0.5) * TILE, (e.y + 1) * TILE - 4, 30);
   for (const h of S.holds || []) test('hold', h.id, (h.x + 0.5) * TILE, (h.y + 1) * TILE - 4, 30);
   for (const [id, [wx, wy]] of WALK) test('folk', id, wx, wy, 9);
+  if (S.star) test('star', S.star.id, (S.star.x + 0.5) * TILE, (S.star.y + 1) * TILE - 4, 26);
   return best;
 }
 function pick(sx, sy) {
@@ -1856,6 +1885,7 @@ function tap(sx, sy) {
       let ok = false;
       if (u && u.type === 'foe') { const f = S.foes.find((o) => o.id === u.id); ok = G.sendBand(S, b, f.x, f.y, { kind: 'foe', id: f.id }); }
       else if (u && u.type === 'eyrie') { const e = S.eyries.find((o) => o.id === u.id); ok = !e.cleared && G.sendBand(S, b, e.x + 0.5, e.y + 1.1, { kind: 'eyrie', id: e.id }); }
+      else if (u && u.type === 'star') { ok = !S.star.taken && G.sendBand(S, b, S.star.x + 0.5, S.star.y + 1, { kind: 'star', id: S.star.id }); }
       else if (u && u.type === 'hold') { const h = S.holds.find((o) => o.id === u.id); ok = !h.cleared && G.sendBand(S, b, h.x + 0.5, h.y + 1.1, { kind: 'hold', id: h.id }); }
       else if (sy > horizon() + 2) { const [wx, wy] = toWorld(sx, sy); const x = wx / TILE, y = wy / TILE; if (G.tileAt(S, Math.floor(x), Math.floor(y))) ok = G.sendBand(S, b, x, y); }
       if (ok) guideState().sent = 1;
@@ -1986,7 +2016,7 @@ function panel() {
   $('p-month').textContent = G.MONTHS[month()];
   $('p-day').textContent = `Day ${G.dayOfMonth(S)} · year ${S.year} · ${G.TITLES[S.title].name}`;
   const cap = G.store(S);
-  const rows = [['c', fmt(S.crowns), '/' + fmt(G.chest(S))], ['g', fmt(S.grain), '/' + fmt(cap)], ['t', fmt(S.timber), ''], ['s', fmt(S.stone), ''], ['p', String(S.people), '/' + G.beds(S)], ['m', String(Math.round(S.mood)), '%']];
+  const rows = [['c', fmt(S.crowns), '/' + fmt(G.chest(S))], ['g', fmt(S.grain), '/' + fmt(cap)], ['t', fmt(S.timber), ''], ['s', fmt(S.stone), S.ore ? ` ore ${fmt(S.ore)}` : ''], ['p', String(S.people), '/' + G.beds(S)], ['m', String(Math.round(S.mood)), '%']];
   for (const [k, v, x] of rows) { $('pv-' + k).textContent = v; $('px-' + k).textContent = x; }
   $('p-fore').textContent = $('forecast').textContent;
   $('p-fore').className = $('forecast').className;
@@ -2139,14 +2169,14 @@ function showMenu() {
   const b = el('div', 'cbtns');
   b.append(btn('big', 'Back to the Reach', hideCard));
   const pair = (...xs) => { const r = el('div', 'pair'); r.append(...xs); return r; };
-  b.append(pair(btn('big bone half', 'Your charter', showCharter), btn('big bone half', 'Building tree', () => showTree('b'))));
-  b.append(pair(btn('big bone half', 'The folk', showFolk), btn('big bone half', 'Help', showHelp)));
+  b.append(pair(btn('big bone half', 'Your charter', showCharter), btn('big bone half', 'Deeds and relics', showDeeds)));
+  b.append(pair(btn('big bone half', 'Building tree', () => showTree('b')), btn('big bone half', 'The folk', showFolk)));
   b.append(soundRow());
   b.append(libraryBtn());
-  b.append(pair(btn('big bone half', 'Save to a file', exportSave), btn('big bone half', 'Load a file', pickFile)));
-  b.append(btn('big bone', newArm ? 'Tap again to start over' : 'Start a new Reach', () => {
+  b.append(pair(btn('big bone half', 'Help', showHelp), btn('big bone half', 'Save to a file', exportSave)));
+  b.append(pair(btn('big bone half', 'Load a file', pickFile), btn('big bone half', newArm ? 'Tap again' : 'New Reach', () => {
     if (newArm) { newArm = 0; begin(G.newGame()); } else { newArm = 1; showMenu(); setTimeout(() => { newArm = 0; }, 3000); }
-  }));
+  })));
   showCard([el('h2', null, 'The Lost Reach'), el('div', 'kick', `Year ${S.year} · ${G.dateText(S)}`), rule(), b, el('p', 'tiny', `Version ${G.VERSION}`)], true);
 }
 function showHelp() {
@@ -2229,12 +2259,59 @@ function showScene(sc) {
     scene('ouldeon', `ouldeon-title-${sc.title}`);
     showCard([el('div', 'kick', 'Ouldeon brings the crown\u2019s charter'), sealH2(sc.title, T.name), ouldeon(), el('p', 'hq', `\u201c${T.line}\u201d`), rule(),
       el('p', 'tiny', `${T.reward} crowns come with the title.${G.TITLES[sc.title + 1] ? ` Next: ${G.TITLES[sc.title + 1].name}.` : ''}`), b]);
+  } else if (sc.kind === 'relic') {
+    const R = G.RELICS[sc.relic];
+    b.append(btn('big', 'Carry it home', next));
+    showCard([el('div', 'kick', 'In the vault of the old hold'), el('h2', null, R.name), relicImg(sc.relic), el('p', 'hq', R.text), rule(), el('p', 'tiny', 'Relics stay with the Reach. Menu > Deeds and relics lists them.'), b]);
+  } else if (sc.kind === 'star') {
+    b.append(btn('big', 'Show me the crater', () => { next(); if (S.star) { cam.x = (S.star.x + 0.5) * TILE; cam.y = (S.star.y + 0.5) * TILE; clampCam(); openUnit('star', S.star.id); } }));
+    showCard([el('div', 'kick', 'A falling star'), el('h2', null, 'A star fell in the night'), artImg('lr-crater', 'hbig wide'), el('p', 'hq', 'It struck open ground within sight of the keep. Something glints in the crater, too hot to touch at first.'), rule(), el('p', 'tiny', 'Send a band to bring back the star-iron. A smithy row can forge it into blades for one band.'), b]);
+  } else if (sc.kind === 'fair') {
+    b.append(btn('big', 'Back to work', next));
+    const L = el('div', 'ledger');
+    for (const w of sc.winners.slice(0, 6)) L.append(el('span', null, `Best ${G.TRADES[w.trade].name.toLowerCase()}`), el('b', null, w.name));
+    if (!sc.winners.length) L.append(el('span', null, 'Games on the green'), el('b', null, 'Everyone'));
+    Snd.play('feast');
+    showCard([el('div', 'kick', `Year ${sc.year}, Greymarch`), el('h2', null, 'The harvest fair'), L, rule(), el('p', 'tiny', 'Each winner learned from showing their trade, and everyone else from watching. Folk are gladder for a month.'), b]);
   } else {
     b.append(btn('big', 'Carry on', next));
     scene('triumph', `ouldeon-won-${sc.road}`);
     showCard([el('div', 'kick', 'Ouldeon'), (() => { const h = el('h2', 'sealed'); h.append(artImg('road-' + sc.road, 'seal'), el('span', null, `${G.ROADS[sc.road].name} is won`)); return h; })(), ouldeon(), el('p', 'hq', `\u201c${G.ROAD_WON[sc.road]}\u201d`), rule(),
       el('p', 'tiny', 'The Reach is yours to keep building for as long as you like.'), b]);
   }
+}
+const RELIC_ICON = { horn: 'ic-relic-horn', plough: 'ic-relic-plough', level: 'ic-relic-level', charter: 'ic-relic-charter', lamp: 'ic-relic-lamp', bell: 'ic-relic-bell' };
+function relicImg(r) {
+  const n = RELIC_ICON[r];
+  if (n && art(n)) return artImg(n, 'hbig');
+  const d = el('span', 'hbig none relic', '\u2726'); return d;
+}
+// Deeds the heroes ask, the relics from the old holds, and the star-iron.
+function showDeeds() {
+  const list = el('div', 'tree');
+  let any = false;
+  for (const h of G.HERO_ORDER) {
+    const t = G.taskProgress(S, h);
+    if (!S.heroes[h] || !t) continue;
+    any = true;
+    const r = el('div', 'trow');
+    const im = heroImg(h); im.className = im.classList.contains('none') ? 'tic hp hpt none' : 'tic hp';
+    const tt = el('div', 'tt'); tt.append(el('b', null, G.HEROES[h].name), el('small', null, t.text));
+    const n = el('div', 'tn'); n.append(el('span', t.done ? 'ok' : 'no', t.done ? '\u2713 Done' : t.year === S.year ? `${t.n} of ${t.goal}` : 'Next year'));
+    r.append(im, tt, n); list.append(r);
+  }
+  if (!any) list.append(el('p', 'tiny', 'Heroes who settle a quarter ask one deed each year, with a reward.'));
+  for (const k of S.relics || []) {
+    const R = G.RELICS[k]; const r = el('div', 'trow');
+    const ic = el('i', 'cic relic'); if (art(RELIC_ICON[k])) ic.style.backgroundImage = `url(art/${RELIC_ICON[k]}.webp)`;
+    const tt = el('div', 'tt'); tt.append(el('b', null, R.name), el('small', null, R.text));
+    r.append(ic, tt, el('div', 'tn')); list.append(r);
+  }
+  const left = (S.holds || []).filter((h) => !h.cleared).length;
+  const star = S.starUsed ? 'Star-iron blades: forged.' : S.starIron ? 'Star-iron: ready for a smithy row to forge.' : S.star && !S.star.taken ? 'A fallen star waits in its crater.' : '';
+  list.append(el('p', 'tiny', `${left ? `${left} old hold${left > 1 ? 's' : ''} still guard a relic.` : 'Every old hold is broken.'} ${star}`));
+  const b = el('div', 'cbtns'); b.append(btn('big', 'Back to the Reach', hideCard));
+  showCard([el('h2', null, 'Deeds and relics'), el('div', 'kick', `Year ${S.year}`), rule(), list, b], true, 'wide treecard');
 }
 // The charter: your title, the next one's needs and your road.
 function showCharter() {
@@ -2467,6 +2544,7 @@ function folkPop(p) {
     grid.append(b);
   }
   if (!grid.children.length) grid.append(el('p', 'blurb', 'Build fields, woodcutters and quarries to give folk work.'));
+  else if (T && G.teaches(S, p.trade) && lv < G.MASTER_TEACHES) st.children[1].querySelector('span').textContent = 'A master teaches here';
   body.append(grid);
   const acts = el('div', 'acts');
   const pr = el('button', 'gb', p.practise ? 'Back to work' : 'Practise');
@@ -2479,7 +2557,7 @@ function folkPop(p) {
   showPop('bld folk', [header(p.name, band ? `In ${band.name.replace(/^The /, 'the ')}` : p.practise ? 'Practising, not working' : p.pin ? 'Set by you' : T ? T.name : 'Looking for work'), body]);
 }
 // The folk as a whole: how many work each trade, how skilled they are, and who is practising.
-const TRADE_PLURAL = { farm: 'Farmers', wood: 'Woodcutters', stone: 'Quarrymen', hunt: 'Hunters', sea: 'Dockhands', scout: 'Scouts', smith: 'Smiths', mend: 'Menders', hand: 'Hands' };
+const TRADE_PLURAL = { farm: 'Farmers', wood: 'Woodcutters', stone: 'Quarrymen', mine: 'Miners', hunt: 'Hunters', sea: 'Dockhands', scout: 'Scouts', smith: 'Smiths', mend: 'Menders', hand: 'Hands' };
 function showFolk() {
   G.syncFolk(S);
   const list = el('div', 'tree');
@@ -2488,11 +2566,11 @@ function showFolk() {
     const all = S.folk.filter((p) => !p.band && p.trade === t), work = all.filter((p) => !p.practise), prac = all.filter((p) => p.practise);
     if (!jobs[t] && !all.length) continue;
     const r = el('div', 'trow');
-    const ic = el('i', 'cic tr'); ic.style.background = TRADE_COL[t];
+    const ic = el('i', 'cic tr'); ic.style.backgroundColor = TRADE_COL[t]; ic.style.backgroundImage = `url(art/${t === 'scout' ? 'fg-c-scouts' : t === 'mine' ? 'fg-t-stone' : 'fg-t-' + t}.webp)`;
     const sk = G.tradeSkill(S, t);
     const tt = el('div', 'tt'); const more = Math.round((G.tradeBoost(S, t) - 1) * 100);
     tt.append(el('b', null, TRADE_PLURAL[t]), el('small', null, `${G.TRADES[t].work}${more >= 1 ? `, ${G.SKILL_NAMES[Math.round(sk)].toLowerCase()} on the whole, bringing in ${more} in 100 more` : ''}`));
-    const n = el('div', 'tn'); n.append(el('span', work.length >= jobs[t] ? 'ok' : 'no', `${work.length} of ${jobs[t]} places`)); if (prac.length) n.append(el('span', 'no', `${prac.length} practising`));
+    const n = el('div', 'tn'); n.append(el('span', work.length >= jobs[t] ? 'ok' : 'no', `${work.length} of ${jobs[t]} places`)); if (G.teaches(S, t)) n.append(el('span', 'ok', 'A master teaches')); else if (prac.length) n.append(el('span', 'no', `${prac.length} practising`));
     r.append(ic, tt, n); list.append(r);
   }
   const idle = S.folk.filter((p) => !p.band && p.trade === 'idle').length, inBands = S.folk.filter((p) => p.band).length;
@@ -2507,7 +2585,7 @@ function showMuster() {
   for (const k of G.CALLING_ORDER) {
     const C = G.CALLINGS[k], why = G.musterWhyNot(S, k);
     const r = el('div', 'trow call');
-    const ic = el('i', 'cic ' + k);
+    const ic = el('i', 'cic ' + k); ic.style.backgroundImage = `url(art/fg-c-${k}.webp)`;
     const t = el('div', 'tt'); t.append(el('b', null, C.name), el('small', null, C.blurb));
     const go = el('button', 'bb sm', why ? (why.startsWith('Needs a ') ? why.replace('Needs a ', '').replace('.', '') : 'Not now') : `${C.cost}`);
     if (!why) { go.prepend(Object.assign(document.createElement('img'), { src: 'art/ic-crown.webp', alt: '', className: 'cr' })); }
@@ -2554,9 +2632,9 @@ function showTree(tab = 'b') {
   };
   const lv = (k) => G.BUILDINGS[k].levels.map((l) => l.name).join(' \u203a ');
   if (tab === 'b') {
-    const NEED = { field: 'Open grass', cottage: 'Grass or hill', granary: 'Grass or hill', woodcut: 'Beside forest', quarry: 'Beside rock', counting: 'Grass or hill', market: 'One per Reach' };
-    for (const k of ['field', 'cottage', 'woodcut', 'granary', 'quarry', 'counting', 'market']) { const ic = iconFor(k); ic.className = 'tic'; row(ic, G.BUILDINGS[k].name, lv(k), [tick(has(k), NEED[k])]); }
-    list.append(el('p', 'tiny', 'Most second and third levels need stone, so build a quarry before you upgrade.'));
+    const NEED = { field: 'Open grass', cottage: 'Grass or hill', granary: 'Grass or hill', woodcut: 'Beside forest', quarry: 'Beside rock', mine: 'On a hill', counting: 'Grass or hill', market: 'One per Reach' };
+    for (const k of ['field', 'cottage', 'woodcut', 'granary', 'quarry', 'mine', 'counting', 'market']) { const ic = iconFor(k); ic.className = 'tic'; row(ic, G.BUILDINGS[k].name, lv(k), [tick(has(k), NEED[k])]); }
+    list.append(el('p', 'tiny', 'Second and third levels need stone, so build a quarry first. Iron gear needs ore from a mine.'));
   } else {
     for (const k of G.QUARTER_ORDER) {
       const n = G.QUARTER_NEEDS[k], def = G.BUILDINGS[k];
@@ -2635,4 +2713,4 @@ showTitle();
 requestAnimationFrame(frame);
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // For checks: a way in from tests and the browser console.
-window.__lr = { get S() { return S; }, G, Snd, showMuster, showGear, showFolk, folkSpots, get WALK() { return WALK; }, pickMusic, showTree, guideTick, guideNow, draw, get camGoal() { return camGoal; }, targetBox, hud, openPop, openUnit, begin, setSpeed, setPaused, showYearEnd, showHero, showMenu, showHelp, showRoads, showScene, showCharter, closePop, fitToReach, cam, hideCard };
+window.__lr = { get S() { return S; }, G, Snd, showMuster, showGear, showFolk, showDeeds, folkSpots, get WALK() { return WALK; }, pickMusic, showTree, guideTick, guideNow, draw, get camGoal() { return camGoal; }, targetBox, hud, openPop, openUnit, begin, setSpeed, setPaused, showYearEnd, showHero, showMenu, showHelp, showRoads, showScene, showCharter, closePop, fitToReach, cam, hideCard };
