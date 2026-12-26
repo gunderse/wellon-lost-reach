@@ -175,7 +175,7 @@ export function setVolume(k, v) {
 // ---------- the world: wind, birds and the sea, quietly under everything ----------
 // The game tells it what the land is like; it keeps a wind bed, a surf swell on the shore, and birdsong
 // in spring and summer days. Effects off or the world slider at nothing silences it.
-let world = null, worldWant = { wind: 0.3, surf: 0, birds: 0, night: false }, worldDuck = 1, birdTimer = null;
+let world = null, worldWant = { wind: 0.3, surf: 0, birds: 0, rain: 0, night: false }, worldDuck = 1, birdTimer = null;
 function loopNoise(sec) {
   const n = Math.floor(ctx.sampleRate * sec), buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
   let b = 0; for (let i = 0; i < n; i++) { b = 0.985 * b + 0.15 * (Math.random() * 2 - 1); d[i] = b; } // brown-ish, soft
@@ -195,7 +195,9 @@ function buildWorld() {
     sf.type = 'lowpass'; sf.frequency.value = 700; sg.gain.value = 0; swell.gain.value = 0.6;
     surf.connect(sf); sf.connect(swell); swell.connect(sg); sg.connect(out); surf.start();
     const sl = ctx.createOscillator(), slg = ctx.createGain(); sl.frequency.value = 0.12; slg.gain.value = 0.4; sl.connect(slg); slg.connect(swell.gain); sl.start();
-    world = { out, wg, sg };
+    const rain = loopNoise(5.1), rf = ctx.createBiquadFilter(), rg = ctx.createGain();
+    rf.type = 'highpass'; rf.frequency.value = 1800; rg.gain.value = 0; rain.connect(rf); rf.connect(rg); rg.connect(out); rain.start();
+    world = { out, wg, sg, rg };
   } catch { world = null; }
 }
 function worldLevel(d) {
@@ -205,6 +207,7 @@ function worldLevel(d) {
   world.out.gain.setTargetAtTime(on, t, 0.6);
   world.wg.gain.setTargetAtTime(0.5 * worldWant.wind, t, 1.5);
   world.sg.gain.setTargetAtTime(0.7 * worldWant.surf, t, 1.5);
+  world.rg.gain.setTargetAtTime(0.9 * (worldWant.rain || 0), t, 1.5);
 }
 function chirp() {
   if (!world || !fxOnF || stopped() || !worldWant.birds || vol.world <= 0) return;
@@ -284,6 +287,9 @@ const SOUNDS = {
   cart: { gap: 2, play: () => { [0, 0.22, 0.44].forEach((at) => tone({ type: 'sawtooth', f: 150, to: 125, len: 0.18, vol: 0.035, cut: 500, at })); bell(1175, 0.5, 0.06, 0.9); bell(1397, 0.7, 0.05, 0.9); } },
   beacon: { gap: 1, play: () => { noise({ len: 0.9, vol: 0.16, cut: 900 }); noise({ at: 0.1, len: 0.5, vol: 0.08, hi: 2200 }); bell(784, 0.35, 0.05, 1.2); } },
   page: { gap: 0.12, play: () => noise({ len: 0.09, vol: 0.07, hi: 3800 }) },
+  fire: { gap: 2, play: () => { horn(233, 0, 0.35, 0.1); horn(233, 0.45, 0.35, 0.1); for (let i = 0; i < 10; i++) noise({ at: 0.2 + i * 0.07 + Math.random() * 0.05, len: 0.03, vol: 0.12, hi: 2200 + Math.random() * 1500 }); noise({ at: 0.1, len: 1.1, vol: 0.08, cut: 700 }); } },
+  splash: { gap: 0.8, play: () => { noise({ len: 0.35, vol: 0.18, hi: 1400 }); noise({ at: 0.25, len: 0.3, vol: 0.12, hi: 900 }); tone({ type: 'sine', f: 520, to: 260, len: 0.25, vol: 0.05, at: 0.05 }); } },
+  flood: { gap: 2, play: () => { noise({ len: 1.6, vol: 0.18, cut: 380 }); noise({ at: 0.3, len: 1.2, vol: 0.08, hi: 1000 }); tone({ type: 'sine', f: 70, to: 55, len: 1.4, vol: 0.12, cut: 200 }); } },
 };
 const lastAt = {};
 export function play(name) {
