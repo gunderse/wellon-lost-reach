@@ -278,6 +278,7 @@ const SOUNDS = {
   eyrie: { gap: 2, play: () => { noise({ len: 0.6, vol: 0.25, cut: 600 }); chord([392, 523, 659, 784, 1047], 0.08, 0.4, 0.11); } },
   title: { gap: 2, play: () => { horn(262, 0, 0.3, 0.09); horn(392, 0.25, 0.3, 0.09); horn(523, 0.5, 0.7, 0.1); bell(1047, 0.55, 0.07, 1.4); } },
   won: { gap: 2, play: () => { chord([392, 494, 587, 784, 587, 784], 0.13, 0.5, 0.12); bell(1568, 0.8, 0.06, 1.6); } },
+  levelup: { gap: 1.5, play: () => { chord([523, 659, 784, 1047], 0.1, 0.45, 0.1); bell(1568, 0.42, 0.05, 1.2); } },
   herocame: { gap: 2, play: () => { bell(880, 0, 0.08); bell(1320, 0.12, 0.06); bell(1760, 0.24, 0.04); } },
   sad: { gap: 1.5, play: () => tone({ type: 'triangle', f: 330, to: 220, len: 0.5, vol: 0.08, cut: 1000 }) },
   creak: { gap: 1.5, play: () => { tone({ type: 'sawtooth', f: 140, to: 120, len: 0.4, vol: 0.05, cut: 500 }); noise({ at: 0.3, len: 0.15, vol: 0.12, cut: 400 }); } },

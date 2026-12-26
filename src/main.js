@@ -677,6 +677,10 @@ function corners(x0, y0, x1, y1) {
 const FTEX = new Map();
 const FTS = 128;
 function frand(seed) { let t = seed >>> 0; return () => { t = (t + 0x6D2B79F5) >>> 0; let r = Math.imul(t ^ (t >>> 15), 1 | t); r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r; return ((r ^ (r >>> 14)) >>> 0) / 4294967296; }; }
+// The field's average color, laid under its pattern.
+function fieldSolid(c, m) {
+  try { const d = c.getContext('2d').getImageData(0, 0, FTS, FTS).data; let r = 0, g = 0, b = 0; for (let i = 0; i < d.length; i += 64) { r += d[i]; g += d[i + 1]; b += d[i + 2]; } const n = d.length / 64; return `rgb(${Math.round(r / n)},${Math.round(g / n)},${Math.round(b / n)})`; } catch { return m === 9 || m === 10 ? '#cfd3cf' : '#6b4d2f'; }
+}
 function fieldTex(m, level) {
   // Eric's painted patches: tilled earth, young shoots, ripe wheat and stubble, washed toward the month
   const PATCH = [['lr-fd-tilled', null], ['lr-fd-young', null], ['lr-fd-young', null], ['lr-fd-young', ['#c9b04b', 0.18]], ['lr-fd-young', ['#c9b04b', 0.42]],
@@ -698,7 +702,7 @@ function fieldTex(m, level) {
       for (let j = 0; j < 6; j++) { x.fillStyle = 'rgba(250,251,250,.6)'; x.beginPath(); x.ellipse(r() * FTS, r() * FTS, 3 + r() * 6, 1.5 + r() * 2.5, 0, 0, Math.PI * 2); x.fill(); }
     }
     fieldEdge(x, r, m === 9 || m === 10, level);
-    g = { canvas: c, size: FTS, pat: ctx.createPattern(c, 'no-repeat') };
+    g = { canvas: c, size: FTS, pat: ctx.createPattern(c, 'repeat'), solid: fieldSolid(c, m) };
     FTEX.set(key, g);
     return g;
   }
@@ -731,7 +735,7 @@ function fieldTex(m, level) {
   }
   if (thaw) for (let i = 0; i < 7; i++) { x.fillStyle = 'rgba(238,240,236,.75)'; x.beginPath(); x.ellipse(r() * FTS, r() * FTS, 4 + r() * 8, 2 + r() * 4, 0, 0, Math.PI * 2); x.fill(); }
   fieldEdge(x, r, snow, level);
-  g = { canvas: c, size: FTS, pat: ctx.createPattern(c, 'no-repeat') };
+  g = { canvas: c, size: FTS, pat: ctx.createPattern(c, 'repeat'), solid: fieldSolid(c, m) };
   FTEX.set(key, g);
   return g;
 }
@@ -763,7 +767,7 @@ function fieldPersp(c, b, m, alpha) {
   if (topDown) {
     const k = q[0][2], sc = (TILE - 2) / g.size;
     g.pat.setTransform(new DOMMatrix([k * sc, 0, 0, k * sc, viewW() / 2 + (px + 1 - cam.x) * k, midY() + (py + 1 - cam.y) * k]));
-    c.fillStyle = g.pat; c.fill(); c.globalAlpha = 1; return;
+    c.fillStyle = g.solid; c.fill(); c.fillStyle = g.pat; c.fill(); c.globalAlpha = 1; return;
   }
   // the same mapping as the ground textures, with the texture fitted to this one patch
   const [fl, , , nl] = q, kf = fl[2], kn = nl[2];
@@ -773,6 +777,7 @@ function fieldPersp(c, b, m, alpha) {
   const E = viewW() / 2 + (xm - cam.x) * A - A * xm - C * ym, F = (fl[1] + nl[1]) / 2 - D * ym;
   const sc = (TILE - 2) / g.size, ox = px + 1, oy = py + 1;
   g.pat.setTransform(new DOMMatrix([A * sc, 0, C * sc, D * sc, E + A * ox + C * oy, F + D * oy]));
+  c.fillStyle = g.solid; c.fill();
   c.fillStyle = g.pat; c.fill();
   c.globalAlpha = 1;
 }
@@ -899,7 +904,7 @@ function unitProps(list) {
   for (const f of S.foes) {
     if (!G.seenFoe(S, f)) continue;
     const [wx, wy] = lerp(f);
-    list.push({ x: wx, foot: wy, fn: (c) => (f.kind === 'augers' ? drawFlock(c, wx, wy, f, now) : drawWanderers(c, wx, wy, f, now)) });
+    list.push({ x: wx, foot: wy, fn: (c) => (f.kind === 'augers' ? drawFlock(c, wx, wy, f, now) : f.kind === 'wolves' ? drawWolves(c, wx, wy, f, now) : drawWanderers(c, wx, wy, f, now)) });
   }
 }
 const nearSea = (x, y) => { for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (G.tileAt(S, x + dx, y + dy) === 'water') return true; return false; };
@@ -977,6 +982,7 @@ function drawFire(c, b) {
 function drawBurnt(c, b, m) {
   const n = G.sizeOf(b.kind), cx = (b.x + n / 2) * TILE, by = (b.y + n) * TILE + 3;
   if (b.kind === 'cottage' && pieceW(c, 'lr-burnt', cx, by, TILE * [1.2, 1.3, 1.4][b.level], m)) return;
+  if (b.kind !== 'well' && pieceW(c, 'lr-burnt2', cx, by, TILE * [1.2, 1.3, 1.4][b.level], m)) return;
   const nm = BART[b.kind] && BART[b.kind][b.level];
   const g = nm && greyed(nm, true);
   if (g) { const w = TILE * (b.kind === 'well' ? 0.78 : [1.2, 1.3, 1.4][b.level]), h = w * g.height / g.width; c.save(); c.filter = 'brightness(0.45)'; c.drawImage(g, cx - w / 2, by - h, w, h); c.restore(); }
@@ -1057,6 +1063,35 @@ function drawFlock(c, wx, wy, f, now) {
     c.restore();
   } else for (let i = 0; i < n; i++) { const ox = ((i % 3) - 1) * 9 + Math.sin(now * 2 + i) * 2, oy = -26 - Math.floor(i / 3) * 6 + Math.cos(now * 1.7 + i) * 2; bird(c, wx + ox, wy + oy, 6, now * 9 + i * 1.3); }
   tag(c, wx, wy - 50, `${f.n}`, '#7a1e14');
+  c.restore();
+}
+// Carts on the worn paths: timber from a woodcutters' camp and stone from a quarry to the keep, and grain from the
+// fields to a granary at harvest. Each goes there and back, turning to face the way it goes.
+const CART_FACE = { 'fg-cart-grain': 1, 'fg-cart-timber': -1, 'fg-cart-stone': -1 };
+function cartProps(props, m) {
+  if (m === 9 || m === 10 || S.people < 10) return;
+  const k = G.keepOf(S), door = { x: k.x + 1, y: k.y + 2.1 };
+  const done = (kind) => S.buildings.filter((b) => b.kind === kind && b.work <= 0 && !b.burnt);
+  const runs = [];
+  const wc = done('woodcut')[0]; if (wc) runs.push(['fg-cart-timber', wc.x + 0.5, wc.y + 1.1, door.x - 0.4, door.y, 0]);
+  const q = done('quarry')[0]; if (q) runs.push(['fg-cart-stone', q.x + 0.5, q.y + 1.1, door.x + 0.5, door.y, 0.37]);
+  const fl = done('field'), gr = done('granary');
+  if ((m === 5 || m === 6) && fl.length && gr.length) { const f0 = fl[0]; const g0 = gr.slice().sort((a, b) => Math.hypot(a.x - f0.x, a.y - f0.y) - Math.hypot(b.x - f0.x, b.y - f0.y))[0]; runs.push(['fg-cart-grain', f0.x + 0.5, f0.y + 1, g0.x + 0.5, g0.y + 1.1, 0.71]); }
+  const t0 = (S.day + (S.dayFrac || 0)) / 4;
+  for (const [n, x0, y0, x1, y1, ph] of runs) {
+    const t = (t0 + ph) % 1, there = t < 0.5, u = there ? t * 2 : 2 - t * 2;
+    const wx = (x0 + (x1 - x0) * u) * TILE, wy = (y0 + (y1 - y0) * u) * TILE;
+    const dir = Math.sign((x1 - x0) * (there ? 1 : -1)) || 1;
+    props.push({ x: wx, foot: wy, fn: (c, mm) => pieceW(c, n, wx, wy, TILE * 0.5, mm, dir !== CART_FACE[n]) });
+  }
+}
+// A wolf pack: the pack slinking while it walks, one wolf running ahead when it is close to its target.
+function drawWolves(c, wx, wy, f, now) {
+  const t = S.buildings.find((o) => o.id === f.target) || G.keepOf(S);
+  const near = Math.hypot(t.x + 0.5 - f.x, t.y + 0.5 - f.y) < 3;
+  c.save(); mirror(c, wx, faceOf('f' + f.id, moveDx(f, t.x + 0.5)));
+  shadow(c, wx, wy, 12, 3);
+  if (!pieceW(c, near ? 'fg-wolf-run' : 'fg-wolves', wx, wy + 1 + Math.sin(now * 6) * 0.6, TILE * (near ? 0.62 : 0.8))) { c.fillStyle = '#7d7a74'; for (let i = 0; i < 3; i++) { c.beginPath(); c.ellipse(wx + (i - 1) * 8, wy - 4, 5, 3, 0, 0, Math.PI * 2); c.fill(); } }
   c.restore();
 }
 function drawWanderers(c, wx, wy, f, now) {
@@ -1303,6 +1338,7 @@ function draw() {
     if (b.kind === 'field') {
       if (b.level > 0 && b.work <= 0 && BART.field[b.level]) props.push({ x: (b.x + 0.28) * TILE, foot: (b.y + 0.5) * TILE, fn: (c, mm) => pieceW(c, BART.field[b.level], (b.x + 0.28) * TILE, (b.y + 0.5) * TILE, TILE * 0.62, mm) });
       if (m >= 3 && m <= 6 && b.work <= 0) props.push({ x: (b.x + 0.5) * TILE, foot: (b.y + 1) * TILE - 2, fn: (c) => fieldFringe(c, b, m) });
+      if (m >= 2 && m <= 6 && b.work <= 0 && hash(b.x, b.y, 58) < 0.22) { const hx = (b.x + 0.12) * TILE, hy = (b.y + 0.98) * TILE; props.push({ x: hx, foot: hy, fn: (c, mm) => pieceW(c, 'lr-hives', hx, hy, TILE * 0.34, mm) }); }
       if ((m === 6 || m === 7) && b.work <= 0) props.push({ x: (b.x + 0.7) * TILE, foot: (b.y + 0.8) * TILE, fn: () => pieceW(ctx, 'lr-stooks', (b.x + 0.7) * TILE, (b.y + 0.8) * TILE, TILE * 0.45) });
       if (m >= 1 && m <= 7 && b.work <= 0 && hash(b.x, b.y, 50) < 0.35) { const sx = (b.x + 0.8) * TILE, sy = (b.y + 0.4) * TILE; props.push({ x: sx, foot: sy, fn: (c, mm) => pieceW(c, 'lr-scarecrow', sx, sy, TILE * 0.3, mm, hash(b.x, b.y, 51) < 0.5) }); }
       if (m >= 1 && m <= 8 && b.work <= 0) { const h = hash(b.x, b.y, 52), an = h < 0.25 ? 'fg-sheep' : h < 0.42 ? 'fg-cows' : null; if (an) { const ax = (b.x + 0.22) * TILE, ay = (b.y + 0.96) * TILE; props.push({ x: ax, foot: ay, fn: (c, mm) => pieceW(c, an, ax, ay, TILE * (an === 'fg-cows' ? 0.46 : 0.4), mm, hash(b.x, b.y, 53) < 0.5) }); } }
@@ -1315,6 +1351,13 @@ function draw() {
       if (tch) props.push({ x: fx, foot: fy, fn: (c, mm) => pieceW(c, tch, fx, fy, TILE * (tch === 'lr-washing' ? 0.55 : tch === 'lr-woodpile' ? 0.42 : 0.32), mm, hash(b.x, b.y, 55) < 0.5) });
     }
     if (b.fire > 0) for (const side of [-1, 1]) { const bx = (b.x + n / 2 + side * 0.62) * TILE, by = (b.y + n + 0.12) * TILE; props.push({ x: bx, foot: by, fn: (c, mm) => pieceW(c, 'fg-bucket', bx, by - Math.abs(Math.sin(performance.now() / 260 + side)) * 2, TILE * 0.3, mm, side > 0) }); }
+    if (b.kind === 'pasture' && b.work <= 0) {
+      const lx = (b.x + n + 0.02) * TILE, ly = (b.y + n + 0.02) * TILE;
+      if (m <= 2) props.push({ x: lx, foot: ly, fn: (c, mm) => pieceW(c, 'fg-lambs', lx, ly + Math.abs(Math.sin(performance.now() / 300)) * -1.5, TILE * 0.34, mm, hash(b.x, b.y, 56) < 0.5) });
+      else if (m >= 7) props.push({ x: lx, foot: ly, fn: (c, mm) => pieceW(c, 'lr-haystack', lx, ly, TILE * 0.42, mm) });
+      if (m >= 1 && m <= 8) { const sx = (b.x - 0.08) * TILE, sy = (b.y + n - 0.1) * TILE; props.push({ x: sx, foot: sy, fn: (c, mm) => piece(c, 'fg-t-shepherd', sx, sy, 21, mm, hash(b.x, b.y, 57) < 0.5) }); }
+    }
+    if (b.kind === 'market' && b.work <= 0 && S.buildings.some((o) => o.kind === 'pasture' && o.work <= 0)) { const wx = (b.x + n + 0.05) * TILE, wy = (b.y + n - 0.05) * TILE; props.push({ x: wx, foot: wy, fn: (c, mm) => pieceW(c, 'lr-woolbales', wx, wy, TILE * 0.42, mm) }); }
     if (b.kind === 'granary' && b.work <= 0 && m >= 5 && m <= 7) { const hx = (b.x + n + 0.1) * TILE, hy = (b.y + n - 0.05) * TILE; props.push({ x: hx, foot: hy, fn: (c, mm) => pieceW(c, 'lr-haycart', hx, hy, TILE * 0.55, mm) }); }
     props.push({ x: (b.x + n / 2) * TILE, foot: (b.y + n) * TILE, fn: (c, mm) => {
       if (b.work > 0) drawSite(c, b, mm);
@@ -1327,6 +1370,7 @@ function draw() {
   if (S.pedlarYear === S.year && G.monthOf(S) === 1) { const fx = (k.x + 3.2) * TILE, fy = (k.y + 1.6) * TILE; props.push({ x: fx, foot: fy, fn: (c, mm) => pieceW(c, 'lr-pedlar', fx, fy, TILE * 1.1, mm) }); }
   if (S.bands.some((b) => b.train <= 0 && !b.goal && b.tx == null && Math.hypot(b.x - k.x - 1, b.y - k.y - 2.2) < 1.5)) { const fx = (k.x - 0.25) * TILE, fy = (k.y + 2.55) * TILE; props.push({ x: fx, foot: fy, fn: (c, mm) => pieceW(c, 'lr-campfire', fx, fy, TILE * 0.42, mm) }); }
   if ((m === 9 || m === 10) && S.people >= 8) { const sx = (k.x + 2.7) * TILE, sy = (k.y + 2.9) * TILE; if (!G.buildingAt(S, k.x + 2, k.y + 2)) props.push({ x: sx, foot: sy, fn: (c, mm) => pieceW(c, 'lr-snowman', sx, sy, TILE * 0.3, mm) }); }
+  cartProps(props, m);
   skyProps(props, m);
   if (S.fairWeeks > 0) { const fx = (k.x - 0.6) * TILE, fy = (k.y + 2.6) * TILE; props.push({ x: fx, foot: fy, fn: (c, mm) => pieceW(c, 'lr-fair', fx, fy, TILE * 1.25, mm) }); }
   unitProps(props);
@@ -1378,7 +1422,7 @@ for (const n of ['hs-pine', 'hs-pine2', 'fx-pebbles', 'fx-tuft', 'fg-militia', '
   'lr-mine', 'lr-mine2', 'lr-mine3', 'lr-fair', 'ic-ore', 'ic-stariron', 'ic-deed', 'ic-papers', 'ic-master', 'ic-starblade',
   ...['horn', 'plough', 'level', 'charter', 'lamp', 'bell'].map((k) => 'ic-relic-' + k),
   'lr-pedlar', 'pt-pedlar', 'lr-map-vale', 'lr-map-ridge', 'lr-map-shore', 'ic-seed', 'ic-tonic', 'lr-eyrie-sea', 'lr-boat', 'lr-surf', 'lr-dune', 'lr-crag', 'ic-map', 'lr-tower', 'lr-purse', 'lr-beacon',
-  'lr-tower2', 'lr-tower3', 'lr-fd-snow', 'lr-gr-sea', 'lr-gr-river', 'lr-gr-sand', 'lr-ford', 'fg-archer', 'fx-gulls', 'lr-fishhut', 'lr-campfire', 'fx-mist', 'lr-gr-snow', 'fx-arrows', 'lr-haycart', 'lr-scarecrow', 'lr-oak-spring', 'lr-oak-summer', 'lr-oak-autumn', 'lr-oak-winter', 'fg-deer', 'fg-sheep', 'fg-cows', 'fg-chickens', 'fg-dog', 'fg-bucket', 'fx-flowers', 'fx-leaves', 'fx-puddle', 'lr-snowman', 'lr-woodpile', 'lr-washing',
+  'lr-tower2', 'lr-tower3', 'lr-fd-snow', 'lr-gr-sea', 'lr-gr-river', 'lr-gr-sand', 'lr-ford', 'fg-archer', 'fx-gulls', 'lr-fishhut', 'lr-campfire', 'fx-mist', 'lr-gr-snow', 'fx-arrows', 'lr-haycart', 'lr-scarecrow', 'lr-fold', 'lr-pasture', 'lr-dairy', 'fg-lambs', 'fg-t-shepherd', 'lr-haystack', 'lr-woolbales', 'ic-wool', 'ic-milk', 'lr-burnt2', 'fg-cart-grain', 'fg-cart-timber', 'fg-cart-stone', 'fg-wolves', 'fg-wolf-run', 'lr-hives', 'lr-oak-spring', 'lr-oak-summer', 'lr-oak-autumn', 'lr-oak-winter', 'fg-deer', 'fg-sheep', 'fg-cows', 'fg-chickens', 'fg-dog', 'fg-bucket', 'fx-flowers', 'fx-leaves', 'fx-puddle', 'lr-snowman', 'lr-woodpile', 'lr-washing',
   'lr-smokehouse', 'lr-wharf', 'fg-t-fish', 'ic-fish', 'lr-well', 'fx-flames', 'fx-smoke', 'lr-burnt', 'lr-gr-flood', 'lr-gr-autumn', 'lr-gr-ice', 'fx-rain', 'fx-snowfall', 'lr-gr-path', 'lr-bridge', 'lr-signpost']) { const im = new Image(); im.src = `art/${n}.webp`; im.onload = artLoaded; ART[n] = im; }
 // once every painted piece is in, the side panel's icons are drawn again with them
 let artLeft = 0, rosterTimer = 0;
@@ -1420,6 +1464,7 @@ const BART = {
   lodge: ['lr-lodge', 'lr-lodge2', 'lr-lodge3'], keepers: ['lr-keepers', 'lr-keepers2', 'lr-keepers3'],
   mine: ['lr-mine', 'lr-mine2', 'lr-mine3'],
   fishery: ['lr-fishhut', 'lr-smokehouse', 'lr-wharf'],
+  pasture: ['lr-fold', 'lr-pasture', 'lr-dairy'],
   well: ['lr-well'],
 };
 // stand-ins until the painted mine comes: the quarry's pieces, grayed
@@ -1483,6 +1528,7 @@ function setChip(id, val, extra, cls) {
   c.className = 'chip' + (cls ? ' ' + cls : '');
 }
 function hud() {
+  lordUi();
   if (!S) return;
   panel();
   $('month').textContent = G.MONTHS[month()];
@@ -1569,11 +1615,22 @@ function oreIcon() {
 }
 function stat(label, value) { const s = el('div', 'stat'); s.append(el('span', null, label), el('b', null, value)); return s; }
 
+// One-line labels shrink a little to fit their box rather than wrap or cut, whatever the phone's fonts.
+const FIT = '.opt .on, .stat b, .trow .tt b, .pair .big, .acts > button, #card .road b, .ph h3, .tchip span, .bb.sm';
+function fitText(root) {
+  for (const e of root.querySelectorAll(FIT)) {
+    e.style.fontSize = '';
+    const cs = getComputedStyle(e); if (cs.display === 'none') continue;
+    let f = parseFloat(cs.fontSize); const min = f * 0.72;
+    while (f > min && e.scrollWidth > e.clientWidth) { f -= 0.5; e.style.fontSize = f + 'px'; }
+  }
+}
 function showPop(cls, nodes) {
   if (pop.className !== cls) popPin = null;
   pop.className = cls;
   pop.replaceChildren(...nodes);
   pop.hidden = false;
+  fitText(pop);
   document.body.classList.add('popped');
   placePop();
 }
@@ -1861,7 +1918,7 @@ function keepPop() {
   fb.addEventListener('click', () => { if (G.feast(S)) { readLog(); save(); hud(); renderPop(); dirty = true; } });
   const mwhy = G.musterWhyNot(S);
   const mb = el('button', 'gb', 'Muster');
-  const ms = el('small'); ms.append(mwhy || `Choose who \u00b7 ${G.BAND.men} folk`); mb.append(ms);
+  const ms = el('small'); ms.append(mwhy ? mwhy.replace(' in the Reach', '').replace(/\.$/, '') : `Choose who \u00b7 ${G.BAND.men} folk`); mb.append(ms);
   mb.disabled = !!mwhy;
   mb.addEventListener('click', () => showMuster());
   acts.append(fb, mb);
@@ -1873,7 +1930,7 @@ const bandOrders = (b) => {
   if (b.train > 0) return `Training, ${b.train} days`;
   if (b.goal && b.goal.kind === 'eyrie') return 'To the eyrie';
   if (b.goal && b.goal.kind === 'hold') return 'To the old hold';
-  if (b.goal && b.goal.kind === 'foe') { const f = S.foes.find((o) => o.id === b.goal.id); return f && f.kind === 'augers' ? 'Meeting the flock' : 'After the wanderers'; }
+  if (b.goal && b.goal.kind === 'foe') { const f = S.foes.find((o) => o.id === b.goal.id); return f && f.kind === 'augers' ? 'Meeting the flock' : f && f.kind === 'wolves' ? 'After the wolves' : 'After the wanderers'; }
   if (b.tx != null) { const k = G.keepOf(S); return Math.hypot(b.tx - k.x - 1, b.ty - k.y - 2.2) < 0.5 ? 'Going home' : 'Marching'; }
   return 'Standing guard';
 };
@@ -1953,16 +2010,16 @@ function freeBand(x, y) {
 function foePop(f) {
   const F = G.FOES[f.kind];
   const k = G.keepOf(S);
-  const tgt = f.kind === 'augers' ? S.buildings.find((o) => o.id === f.target) || k : k;
+  const tgt = f.target != null ? S.buildings.find((o) => o.id === f.target) || k : k;
   const days = Math.ceil(Math.hypot(tgt.x + 0.5 - f.x, tgt.y + 0.5 - f.y) / F.speed);
   const stats = el('div', 'stats');
   stats.append(stat('Number', String(f.n)), stat('Strength', String(Math.round(G.foePower(f)))));
   stats.append(stat('Heading for', tgt.kind === 'keep' ? 'The keep' : G.BUILDINGS[tgt.kind].levels[tgt.level].name), stat('Arrives', days <= 1 ? 'Tomorrow' : `In ${days} days`));
   void stats;
   const st2 = el('div', 'stats two');
-  st2.append(stat(`${f.n} ${f.kind === 'augers' ? 'Augers' : 'wanderers'}`, `Strength ${Math.round(G.foePower(f))}`), stat(tgt.kind === 'keep' ? 'To the keep' : `To the ${G.BUILDINGS[tgt.kind].levels[tgt.level].name.toLowerCase()}`, days <= 1 ? 'Tomorrow' : `In ${days} days`));
-  const T = { goal: { kind: 'foe', id: f.id }, vs: f.kind, x: f.x, y: f.y, power: G.foePower(f), toward: 'out', note: f.kind === 'processed' ? (G.bonus(S, 'song') > 0 || G.bonus(S, 'turn') > 0 ? 'Meet them and they can be brought back.' : 'A minstrels\u2019 hall or Keepers could bring them back.') : 'Meet the flock before it strikes.' };
-  showPop('bld atk', [header(F.name, f.kind === 'augers' ? 'Raiders' : 'The Processed'), attackBody(T, st2)]);
+  st2.append(stat(`${f.n} ${f.kind === 'augers' ? 'Augers' : f.kind === 'wolves' ? 'wolves' : 'wanderers'}`, `Strength ${Math.round(G.foePower(f))}`), stat(tgt.kind === 'keep' ? 'To the keep' : `To the ${G.BUILDINGS[tgt.kind].levels[tgt.level].name.toLowerCase()}`, days <= 1 ? 'Tomorrow' : `In ${days} days`));
+  const T = { goal: { kind: 'foe', id: f.id }, vs: f.kind, x: f.x, y: f.y, power: G.foePower(f), toward: 'out', note: f.kind === 'processed' ? (G.bonus(S, 'song') > 0 || G.bonus(S, 'turn') > 0 ? 'Meet them and they can be brought back.' : 'A minstrels\u2019 hall or Keepers could bring them back.') : f.kind === 'wolves' ? 'Meet the pack before it reaches the flocks. Hunters are best.' : 'Meet the flock before it strikes.' };
+  showPop('bld atk', [header(F.name, f.kind === 'augers' ? 'Raiders' : f.kind === 'wolves' ? 'Winter hunger' : 'The Processed'), attackBody(T, st2)]);
 }
 function eyriePop(e) {
   const st2 = el('div', 'stats two');
@@ -2163,7 +2220,7 @@ function drawMini() {
   for (let y = 0; y < G.MAP_H; y++) { const d = S.wither[y] || 0; if (d > 0) { mctx.fillStyle = 'rgba(120,116,108,.75)'; mctx.fillRect(Math.floor((G.MAP_W - d) * sx), Math.floor(y * sy), Math.ceil(d * sx), Math.ceil(sy)); } }
   for (const h of S.holds || []) { mctx.fillStyle = h.cleared ? '#6b6258' : '#8c8a84'; mctx.fillRect((h.x + 0.1) * sx, (h.y + 0.1) * sy, sx * 0.8, sy * 0.8); }
   for (const e of S.eyries) { mctx.fillStyle = e.cleared ? '#6b6258' : '#1d1712'; mctx.beginPath(); mctx.arc((e.x + 0.5) * sx, (e.y + 0.5) * sy, sx * 0.6, 0, Math.PI * 2); mctx.fill(); }
-  for (const f of S.foes) if (G.seenFoe(S, f)) { mctx.fillStyle = f.kind === 'augers' ? '#d23a2a' : '#bdbab4'; mctx.beginPath(); mctx.arc(f.x * sx, f.y * sy, sx * 0.45, 0, Math.PI * 2); mctx.fill(); }
+  for (const f of S.foes) if (G.seenFoe(S, f)) { mctx.fillStyle = f.kind === 'augers' ? '#d23a2a' : f.kind === 'wolves' ? '#8a5a3a' : '#bdbab4'; mctx.beginPath(); mctx.arc(f.x * sx, f.y * sy, sx * 0.45, 0, Math.PI * 2); mctx.fill(); }
   S.bands.forEach((b, i) => { mctx.fillStyle = BAND_COL[i % 3]; mctx.strokeStyle = '#f5ecd6'; mctx.lineWidth = dpr; mctx.beginPath(); mctx.arc(b.x * sx, b.y * sy, sx * 0.5, 0, Math.PI * 2); mctx.fill(); mctx.stroke(); });
   for (const b of S.buildings) {
     const n = G.sizeOf(b.kind);
@@ -2280,17 +2337,19 @@ function setPaused(p) {
   dirty = true;
 }
 $('pause').addEventListener('click', () => setPaused(!paused));
-function viewUi() { const v = $('view'); v.classList.toggle('on', topDown); v.setAttribute('aria-label', topDown ? 'Switch to the drone view' : 'Switch to the top-down grid'); v.title = topDown ? 'Drone view' : 'Top-down grid'; v.style.top = `${topBand() + 8}px`; }
+function viewUi() { const v = $('view'); v.classList.toggle('on', topDown); v.setAttribute('aria-label', topDown ? 'Switch to the drone view' : 'Switch to the top-down grid'); v.title = topDown ? 'Drone view' : 'Top-down grid'; v.style.top = `${topBand() + 8}px`; const lb = $('lordbtn'); if (lb) lb.style.top = `${topBand() + 58}px`; }
 function setView(top) {
   topDown = top; try { localStorage.setItem('lr-view', top ? 'top' : 'drone'); } catch { /* private */ }
   for (const g of GTEX.values()) g.month = -1; // patterns are rebuilt for the new view
   clampCam(); popPin = null; dirty = true; viewUi(); placePop(); Snd.play('tap');
 }
 $('view').addEventListener('click', () => setView(!topDown));
+$('lordbtn').addEventListener('click', () => { Snd.play('tap'); closePop(); showLord(); });
 function musicUi() { $('music').classList.toggle('off', !Snd.musicOn()); }
 $('music').addEventListener('click', () => { Snd.toggleMusic(); musicUi(); });
 $('menu').addEventListener('click', () => showMenu());
 window.addEventListener('keydown', (e) => {
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
   if (e.key === ' ') { e.preventDefault(); if (!cardOpen) setPaused(!paused); }
   else if (e.key === 'f' || e.key === '+') setSpeed(speedIx + 1);
   else if (e.key === 'd' || e.key === '-') setSpeed(speedIx - 1);
@@ -2314,6 +2373,7 @@ function showCard(nodes, closable, cls) {
   card.replaceChildren(...nodes);
   if (closable) { const x = el('button', 'x'); x.setAttribute('aria-label', 'Close'); x.addEventListener('click', hideCard); card.prepend(x); }
   veil.hidden = false; dirty = true; document.body.classList.add('carded');
+  fitText(card);
 }
 function hideCard() { veil.hidden = true; cardOpen = false; dirty = true; document.body.classList.remove('carded'); sceneMusic = null; Snd.stopVoice(); Snd.setDuck(null); pickMusic(); if (S) { guideShown = null; guideTick(true); } }
 // A card that has its own music (a hero's theme, Ouldeon's, the year's ledger) and maybe a voiced line.
@@ -2397,7 +2457,7 @@ function showMenu() {
   const b = el('div', 'cbtns');
   b.append(btn('big', 'Back to the Reach', hideCard));
   const pair = (...xs) => { const r = el('div', 'pair'); r.append(...xs); return r; };
-  b.append(pair(btn('big bone half', 'Your charter', showCharter), btn('big bone half', 'Deeds and relics', showDeeds)));
+  b.append(pair(btn('big bone half', 'Your charter', showCharter), btn('big bone half', 'Deeds', showDeeds)));
   b.append(pair(btn('big bone half', 'Building tree', () => showTree('b')), btn('big bone half', 'The folk', showFolk)));
   b.append(soundRow());
   b.append(libraryBtn());
@@ -2416,7 +2476,8 @@ function showHelp() {
   item('Quarters', `With 20 folk, choose Quarters in the build menu. Six heroes want to settle, but the Reach has room for ${G.QUARTER_MAX}.`);
   item('Bands', 'Muster at the keep from a trade, then tap a foe to send bands. Repair old watchtowers to see flocks early.');
   item('Folk', 'Tap anyone walking in the Reach to set their trade or have them practice. Skilled folk bring in more and fight better.');
-  item('Looking', 'Drag to look around; pinch or use the wheel to zoom. The button at the top left switches to a flat grid.');
+  item('Your lord', 'The round button at the top left. Your lord grows with the Reach and has deeds to do.');
+  item('Looking', 'Drag to look around; pinch or use the wheel to zoom. The grid button switches to a flat view.');
   showCard([el('h2', null, 'How the Reach works'), rule(), L, el('div', 'cbtns', null)], true, 'wide');
   card.querySelector('.cbtns').append(btn('big', 'Back to the Reach', hideCard));
 }
@@ -2434,6 +2495,10 @@ function showYearEnd() {
   row('Stone cut', fmt(Y.totals.stone));
   row('Crowns from the tithe', fmt(Y.totals.taxes));
   if (Y.totals.sea) row('Crowns from trade at the dock', fmt(Y.totals.sea));
+  const irow = (ic, a, b) => { const sp = el('span', 'irow'); sp.append(artImg(ic, 'lic2'), a); L.append(sp, el('b', null, b)); };
+  if (Y.totals.milk) irow('ic-milk', 'Milk and mutton', fmt(Y.totals.milk));
+  if (Y.totals.wool) irow('ic-wool', 'Crowns from wool', fmt(Y.totals.wool));
+  if (Y.totals.wolves) row('Wolf raids on the flocks', fmt(Y.totals.wolves));
   row('Crowns spent on building', fmt(Y.totals.spent));
   row('Upkeep paid', fmt(Y.totals.upkeep));
   if (Y.totals.overflow) row('Tithe turned away, chest full', fmt(Y.totals.overflow));
@@ -2613,6 +2678,69 @@ function showMaps(back) {
   showCard([el('div', 'kick', 'A new Reach'), el('h2', null, 'Where will you settle?'), rule(), list,
     el('p', 'tiny maplegend', 'On each map, gold is your keep, red the Auger eyries, white the old holds and brown the old watchtowers.'), b], false, 'wide');
 }
+
+// ---------- the lord of the keep ----------
+// Made at the start of a Reach: a name, Lord or Lady, and a calling. Afterwards the round button under the
+// view button opens the lord's sheet: level, experience, the calling's gift and its three deeds.
+let lordDraft = null;
+function showLordMaker() {
+  const L = S.lord || G.newLord();
+  if (!lordDraft) lordDraft = { name: L.name, title: L.title, cls: L.cls };
+  const D = lordDraft;
+  const nm = document.createElement('input'); nm.type = 'text'; nm.maxLength = 18; nm.value = D.name; nm.className = 'lname'; nm.setAttribute('aria-label', 'Your name'); nm.autocomplete = 'off'; nm.spellcheck = false;
+  nm.addEventListener('input', () => { D.name = nm.value; });
+  const dice = el('button', 'sw dice', 'Another name'); dice.addEventListener('click', () => { const pick = G.LORD_NAMES.filter((n) => n !== D.name); D.name = pick[Math.floor(Math.random() * pick.length)]; nm.value = D.name; Snd.play('tap'); });
+  const nameRow = el('div', 'lrow'); nameRow.append(nm, dice);
+  const tRow = el('div', 'tabs ltitle');
+  for (const t of ['Lord', 'Lady']) { const b = el('button', 'tab' + (D.title === t ? ' on' : ''), t); b.addEventListener('click', () => { D.title = t; Snd.play('tap'); showLordMaker(); }); tRow.append(b); }
+  const list = el('div', 'roads lords');
+  for (const k of G.LORD_ORDER) {
+    const C = G.LORD_CLASSES[k], o = el('button', 'road lordc' + (D.cls === k ? ' on' : ''));
+    o.append(artImg(C.icon, 'med'), el('b', null, C.name), el('small', null, C.blurb));
+    o.addEventListener('click', () => { D.cls = k; Snd.play('tap'); showLordMaker(); });
+    list.append(o);
+  }
+  const b = el('div', 'cbtns');
+  b.append(btn('big', 'Take the keep', () => {
+    const name = (D.name || '').trim() || G.LORD_NAMES[0];
+    const keep = S.lord && S.lord.made === false && S.lord.xp > 0 ? S.lord : null;
+    S.lord = Object.assign(G.newLord(name, D.cls, D.title), keep ? { xp: keep.xp, lv: keep.lv, ready: keep.ready } : {}, { made: true });
+    lordDraft = null; Snd.play('herocame'); save(); hideCard(); lordUi(); begin(S);
+  }));
+  showCard([el('div', 'kick', 'The keep needs a lord'), el('h2', null, 'Who holds the keep?'), rule(), nameRow, tRow, list,
+    el('p', 'tiny', 'Your lord grows with the Reach and gains a level as it is built, defended and held. Each calling helps in its own way.'), b], false, 'wide lordmake');
+}
+function lordUi() {
+  const lb = $('lordbtn'); if (!lb || !S || !S.lord) return;
+  const C = G.lordClass(S);
+  const im = lb.querySelector('img'); if (im.getAttribute('src') !== `art/${C.icon}.webp`) im.src = `art/${C.icon}.webp`;
+  lb.querySelector('b').textContent = S.lord.lv;
+  lb.classList.toggle('ready', G.lordDeeds(S).some((d) => !d.locked && !G.lordDeedWhyNot(S, d.id)));
+  lb.setAttribute('aria-label', `${G.lordName(S)}, level ${S.lord.lv}`);
+}
+function showLord() {
+  if (!S || !S.lord) return;
+  const L = S.lord, C = G.lordClass(S);
+  const head = el('div', 'lhead');
+  const next = G.LORD_XP[L.lv];
+  const bar = el('div', 'xpbar'); const fill = el('i'); fill.style.width = next ? `${Math.round(100 * (L.xp - G.LORD_XP[L.lv - 1]) / (next - G.LORD_XP[L.lv - 1]))}%` : '100%'; bar.append(fill);
+  const info = el('div', 'linfo'); info.append(el('b', null, `${C.name}, level ${L.lv}`), bar, el('small', null, next ? `${Math.max(0, next - Math.round(L.xp))} to level ${L.lv + 1}` : 'The highest level'));
+  head.append(artImg(C.icon, 'lic'), info);
+  const gift = el('p', 'lgift'); gift.append(el('b', null, 'Always: '), C.giftText(G.lordGiftPct(S)) + '.');
+  const list = el('div', 'tree ldeeds');
+  for (const d of G.lordDeeds(S)) {
+    const why = G.lordDeedWhyNot(S, d.id);
+    const r = el('div', 'trow ldeed' + (d.locked ? ' locked' : ''));
+    const t = el('div', 'tt'); t.append(el('b', null, d.name), el('small', null, d.text));
+    const go = el('button', 'bb sm' + (why ? ' need' : ''), why ? (d.locked ? `Level ${d.lv}` : d.waits ? `In ${d.waits} days` : 'Not needed') : 'Do it');
+    go.disabled = !!why; if (why) go.title = why;
+    go.addEventListener('click', () => { if (G.lordDeed(S, d.id)) { readLog(); save(); hud(); lordUi(); hideCard(); dirty = true; } });
+    r.append(t, go); list.append(r);
+  }
+  const b = el('div', 'cbtns'); b.append(btn('big', 'Back to the Reach', hideCard));
+  showCard([el('div', 'kick', G.lordName(S)), el('h2', null, 'The lord of the keep'), rule(), head, gift, list,
+    el('p', 'tiny', 'Experience comes as buildings go up, raiders are driven off, eyries and old holds are broken and years are held.'), b], true, 'wide lordsheet');
+}
 function showLost() {
   const b = el('div', 'cbtns');
   b.append(btn('big', 'Start a new Reach', () => showMaps(showLost)));
@@ -2767,6 +2895,7 @@ const TIPS = [
   { id: 'worn', when: () => S.buildings.some((b) => notKeep(b) && b.work <= 0 && b.cond < 50 && !b.burnt), text: () => 'A building is worn and works at half pace. Keep crowns in the chest so upkeep is paid, and it mends itself.', show: () => { const b = S.buildings.find((o) => notKeep(o) && o.work <= 0 && o.cond < 50); if (b) openPop(b.x, b.y); } },
   { id: 'tower', when: () => (S.towers || []).some((t) => !t.fixed && !G.towerWhyNot(S, t)), text: () => 'An old watchtower stands inside the Reach. Tap it to repair it: it sees raiders coming and shoots Augers that pass close.', show: () => { const t = S.towers.find((o) => !o.fixed && !G.towerWhyNot(S, o)); if (t) openUnit('tower', t.id); } },
   { id: 'well', when: () => S.year >= 2 && G.monthOf(S) <= 2 && !has('well'), text: () => 'Fires start in the dry months from Longlight to Goldturn. A well puts out fires near it, so build one among your cottages.', show: () => showSpot('well') },
+  { id: 'lord', when: () => S.lord && S.lord.made && S.day >= 8 && G.lordDeeds(S).some((d) => !d.locked && !G.lordDeedWhyNot(S, d.id)), text: () => `${G.lordName(S)} can act. Tap the round button at the top left to see the lord\u2019s deeds.`, show: () => showLord() },
   { id: 'speed', when: () => S.day >= 6 && S.year === 1 && speedIx === 0 && S.buildings.length >= 4, text: () => 'Waiting for crops? Tap + to make time run faster, and \u2212 to slow it again.', show: () => glow('faster') },
 ];
 function tipNow(urgentOnly) {
@@ -2817,6 +2946,7 @@ function toggleGuide() { const g = guideState(); g.off = !g.off; guideShown = nu
 // "Show me": the nearest good spot for a building, with the build menu open on it.
 // Shorter names for the build tiles, so each fits on one line; the full name shows on the building itself.
 const TILE_NAME = { woodcut: 'Woodcutters', counting: 'Counting', fishery: 'Fishers' };
+const SHORT_NAME = { woodcut: 'woodcutters', quarry: 'a quarry', lodge: 'the lodge', dock: 'the dock', roofs: 'the rooftops', forge: 'the forge', keepers: 'the Keepers', hall: 'the hall', market: 'a market', granary: 'a granary', mine: 'a mine' };
 function showSpot(kind, quarters) {
   const k = G.keepOf(S); let best = null;
   for (let y = 0; y < G.MAP_H; y++) for (let x = 0; x < G.MAP_W; x++) {
@@ -2867,11 +2997,11 @@ function folkPop(p) {
   const pr = el('button', 'gb', p.practise ? 'Back to work' : 'Practice');
   pr.disabled = !!band || (!T && !p.practise);
   pr.addEventListener('click', () => { G.setPractise(S, p, !p.practise); Snd.play('tap'); save(); renderPop(); hud(); });
-  const fr = el('button', 'bb', p.pin ? 'Let them choose' : 'They choose');
+  const fr = el('button', 'bb', 'They choose');
   fr.disabled = !!band || !p.pin;
   fr.addEventListener('click', () => { G.freeTrade(S, p); save(); renderPop(); hud(); });
   acts.append(pr, fr); body.append(acts);
-  showPop('bld folk', [header(p.name, band ? `In ${band.name.replace(/^The /, 'the ')}` : p.practise ? 'Practicing, not working' : p.pin ? 'Set by you' : T ? T.name : 'Looking for work'), body]);
+  showPop('bld folk', [header(p.name, band ? 'In a band' : p.pin ? 'Set by you' : ''), body]);
 }
 // The folk as a whole: how many work each trade, how skilled they are, and who is practicing.
 const TRADE_PLURAL = { farm: 'Farmers', wood: 'Woodcutters', stone: 'Quarrymen', mine: 'Miners', hunt: 'Hunters', sea: 'Dockhands', scout: 'Scouts', smith: 'Smiths', mend: 'Menders', hand: 'Hands' };
@@ -2904,7 +3034,9 @@ function showMuster() {
     const r = el('div', 'trow call');
     const ic = el('i', 'cic ' + k); ic.style.backgroundImage = `url(art/fg-c-${k}.webp)`;
     const t = el('div', 'tt'); t.append(el('b', null, C.name), el('small', null, C.blurb));
-    const go = el('button', 'bb sm', why ? (why.startsWith('Needs a ') ? why.replace('Needs a ', '').replace('.', '') : 'Not now') : `${C.cost}`);
+    const need = why && why.startsWith('Needs a ') ? why.slice(8).replace(/\.$/, '').toLowerCase() : null;
+    const nk = need && Object.keys(G.BUILDINGS).find((q) => G.BUILDINGS[q].name.toLowerCase() === need);
+    const go = el('button', 'bb sm' + (why ? ' need' : ''), why ? (need ? `Needs ${SHORT_NAME[nk] || need}` : 'Not now') : `${C.cost}`);
     if (!why) { go.prepend(Object.assign(document.createElement('img'), { src: 'art/ic-crown.webp', alt: '', className: 'cr' })); }
     go.disabled = !!why;
     go.addEventListener('click', () => { const b = G.muster(S, k); if (b) { Snd.play('muster'); readLog(); save(); hud(); hideCard(); guideTick(); dirty = true; } });
@@ -2986,7 +3118,7 @@ function begin(game) {
   watchLog();
   setSpeed(0); setPaused(false);
   hideCard(); fitToReach(); hud(); save();
-  if (!S.road) showRoads(); else if (S.arrivals && S.arrivals.length) showHero(S.arrivals[0]); else if (S.scenes && S.scenes.length) showScene(S.scenes[0]); else if (S.phase === 'yearEnd') showYearEnd(); else if (S.phase === 'lost') showLost(); else guideTick(true);
+  if (!S.lord || !S.lord.made) showLordMaker(); else if (!S.road) showRoads(); else if (S.arrivals && S.arrivals.length) showHero(S.arrivals[0]); else if (S.scenes && S.scenes.length) showScene(S.scenes[0]); else if (S.phase === 'yearEnd') showYearEnd(); else if (S.phase === 'lost') showLost(); else guideTick(true);
 }
 let lastT = performance.now(), lastDraw = 0, lastPop = 0, shownDay = -1, shownYear = -1;
 // The world under the music: wind by season, birds on spring and summer days, the sea on the shore.
@@ -3086,4 +3218,4 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   }).catch(() => {});
 }
 // For checks: a way in from tests and the browser console.
-window.__lr = { get S() { return S; }, G, Snd, showMuster, showGear, showFolk, showDeeds, folkSpots, get WALK() { return WALK; }, pickMusic, showTree, guideTick, guideNow, draw, get camGoal() { return camGoal; }, targetBox, hud, openPop, openUnit, begin, setSpeed, setPaused, showYearEnd, showHero, showMenu, showHelp, showRoads, showMaps, showSound, showScene, showCharter, closePop, fitToReach, cam, hideCard };
+window.__lr = { get S() { return S; }, G, Snd, showMuster, showGear, showFolk, showDeeds, folkSpots, get WALK() { return WALK; }, pickMusic, showTree, guideTick, guideNow, draw, get camGoal() { return camGoal; }, targetBox, hud, openPop, openUnit, begin, setSpeed, setPaused, showYearEnd, showHero, showMenu, showHelp, showRoads, showMaps, showSound, showScene, showCharter, showLord, showLordMaker, closePop, fitToReach, cam, hideCard };

@@ -6,7 +6,7 @@
 // the heroes who settle them. Milestone 4: the Wither, Auger raids, the Processed, and bands.
 // Quarter names, bonuses, every hero line, band names and threat numbers are drafts for Eric.
 
-export const VERSION = '0.19.0';
+export const VERSION = '0.20.0';
 export const SAVE_KEY = 'lr-save';
 
 // The Wellon year as the game counts it, from planting to the end of winter. Month names are
@@ -331,7 +331,7 @@ export function newGame({ seed = 1 + Math.floor(Math.random() * 1e6), map = 'val
     year: 1, day: 0, // day 0..DAYS_PER_YEAR-1 of the game year
     dayFrac: 0,
     crowns: 160, timber: 70, grain: 430, stone: 0, ore: 0, feastWeeks: 0, feastSeason: -1,
-    relics: [], tasks: {}, star: null, starIron: 0, fairYear: 0, pedlarYear: 0, seedYear: 0, floodYear: 0,
+    relics: [], tasks: {}, star: null, starIron: 0, fairYear: 0, pedlarYear: 0, seedYear: 0, floodYear: 0, lord: newLord(LORD_NAMES[seed % LORD_NAMES.length]),
     heroes: {}, arrivals: [], heroSay: 0,
     bands: [], foes: [], eyries: [], holds: [], wither: [], raidIn: 0, unitId: 1,
     road: null, title: 0, scenes: [], life: freshLife(), won: false,
@@ -412,7 +412,7 @@ export function quarterNeeds(S, kind) {
 }
 export const fitness = (b) => (b.cond >= 50 ? 1 : b.cond > 0 ? 0.5 : 0);
 export function trade(S) { let t = 0, m = 0; for (const b of S.buildings) { const l = working(b); if (l && l.trade) { t = Math.max(t, l.trade * fitness(b)); m = Math.max(m, l.mood * fitness(b)); } } return { trade: t, mood: m }; }
-export function upkeepDue(S) { let n = 0; for (const b of S.buildings) { const l = working(b); if (l && l.upkeep) n += l.upkeep; } return n; }
+export function upkeepDue(S) { let n = 0; for (const b of S.buildings) { const l = working(b); if (l && l.upkeep) n += l.upkeep; } return Math.round(n * (2 - lordGift(S, 'tithe'))); }
 export function jobs(S) { let n = 0; for (const b of S.buildings) { const l = working(b); if (l && l.jobs) n += l.jobs; } return n; }
 // Everyone works the buildings evenly when there are more jobs than folk.
 export const bandMen = (S) => (S.bands || []).reduce((n, b) => n + b.men, 0);
@@ -432,7 +432,7 @@ export function whyNot(S, kind, x, y) {
   if (!t) return 'Off the map.';
   if (buildingAt(S, x, y) || towerAt(S, x, y)) return 'Something stands here already.';
   if (!inReach(S, x, y)) return 'Outside the Reach. It grows as more folk settle.';
-  if (!def.on.includes(t)) return kind === 'field' ? 'Fields need open grass.' : `Can't build on ${TERRAIN[t].name.toLowerCase()}.`;
+  if (!def.on.includes(t)) return kind === 'field' ? 'Fields need open grass.' : def.on.length === 1 && def.on[0] === 'hill' ? 'Needs a hill.' : `Can't build on ${TERRAIN[t].name.toLowerCase()}.`;
   if (def.unique && S.buildings.some((b) => b.kind === kind)) return def.quarter ? `${HEROES[def.hero].name} has settled already.` : `The Reach already has a ${def.name.toLowerCase()}.`;
   if (def.quarter) {
     if (quartersSettled(S) >= QUARTER_MAX) return `The Reach has room for ${QUARTER_MAX} quarters.`;
@@ -633,13 +633,13 @@ function restday(S) {
   if (share) {
     let g = 0;
     for (const b of S.buildings) if (b.kind === 'field' && !withered(S, b.x, b.y)) { const l = working(b); if (l) g += l.grain * st * share * fitness(b) * tools(S) * (b.silt === S.year ? 1 + FLOOD.silt : 1); }
-    g = Math.round(g * tradeBoost(S, 'farm') * (1 + relicBonus(S, 'farm') + (S.seedYear === S.year ? PEDLAR.seed.v : 0)));
+    g = Math.round(g * tradeBoost(S, 'farm') * lordGift(S, 'land') * (1 + relicBonus(S, 'farm') + (S.seedYear === S.year ? PEDLAR.seed.v : 0)));
     if (g > 0) { S.grain += g; S.totals.harvest += g; if (share === 1) note(S, `Harvest: ${g} grain gathered.`, 'good', 'harvest'); }
   }
   // Timber.
   let w = 0;
   for (const b of S.buildings) if (b.kind === 'woodcut' && liveForest(S, b.x, b.y)) { const l = working(b); if (l) w += l.timber * st * (winter ? 0.5 : 1) * fitness(b) * tools(S); }
-  w = Math.round(w * (1 + bonus(S, 'woods')) * tradeBoost(S, 'wood'));
+  w = Math.round(w * (1 + bonus(S, 'woods')) * tradeBoost(S, 'wood') * lordGift(S, 'land'));
   S.timber += w; S.totals.timber += w;
   // Game from the woodsmen's hunters, less in winter.
   const hunt = Math.round(bonus(S, 'hunt') * st * (winter ? 0.5 : 1) * tradeBoost(S, 'hunt'));
@@ -663,8 +663,9 @@ function restday(S) {
   ore = Math.round(ore * tradeBoost(S, 'mine') * (mapOf(S).ore || 1));
   S.ore = (S.ore || 0) + ore; S.totals.ore = (S.totals.ore || 0) + ore;
   // Taxes, more with a market, into a chest that holds only so much.
-  const tx = Math.round(S.people * TAX[S.tax].perHead * (0.6 + S.mood / 250) * (1 + trade(S).trade + relicBonus(S, 'tithe')));
+  const tx = Math.round(S.people * TAX[S.tax].perHead * (0.6 + S.mood / 250) * (1 + trade(S).trade + relicBonus(S, 'tithe')) * lordGift(S, 'tithe'));
   S.crowns += tx; S.totals.taxes += tx;
+  lordXp(S, Math.max(1, Math.round(S.people / 10)));
   // Trade at the dock.
   const sea = Math.round(seaTrade(S) * tradeBoost(S, 'sea') * (mapOf(S).sea || 1));
   if (sea > 0) { S.crowns += sea; S.totals.sea += sea; }
@@ -810,7 +811,7 @@ function firesWeekly(S) {
   const m = monthOf(S);
   if (FIRE.months.includes(m) && (S.year >= 2 || S.people >= 30) && weatherOf(S) !== 'rain') {
     const r = rng(S.seed * 13 + S.year * 4093 + S.day);
-    for (const b of S.buildings) if (FIRE.burns.includes(b.kind) && b.work <= 0 && r() < FIRE.chance * (nearWell(S, b) ? 0.5 : 1)) ignite(S, b);
+    if (!lordFirebreak(S)) for (const b of S.buildings) if (FIRE.burns.includes(b.kind) && b.work <= 0 && r() < FIRE.chance * (nearWell(S, b) ? 0.5 : 1) / lordGift(S, 'land')) ignite(S, b);
   }
   if (m === FLOOD.month && S.floodYear !== S.year && S.year >= 2) {
     S.floodYear = S.year;
@@ -833,8 +834,8 @@ function dayStep(S) {
   const crew = S.people > 0 ? Math.min(1, 0.35 + S.people / 30) : 0;
   for (const b of S.buildings) {
     if (b.work > 0) {
-      b.work -= (winter ? 0.5 : 1) * crew;
-      if (b.work <= 0) { b.work = 0; if (!BUILDINGS[b.kind].quarter) note(S, `${lvl(b).name} finished.`, 'info', 'built'); quarterDone(S, b); }
+      b.work -= (winter ? 0.5 : 1) * crew * lordGift(S, 'build');
+      if (b.work <= 0) { b.work = 0; if (!BUILDINGS[b.kind].quarter) note(S, `${lvl(b).name} finished.`, 'info', 'built'); quarterDone(S, b); lordXp(S, b.level > 0 ? 10 : 6); }
     }
   }
   const mOld = monthOf(S);
@@ -1003,7 +1004,7 @@ export function yearSummary(S) {
 }
 export function nextYear(S) {
   if (S.phase !== 'yearEnd') return false;
-  S.year++; S.day = 0; S.dayFrac = 0; S.phase = 'play';
+  S.year++; S.day = 0; S.dayFrac = 0; S.phase = 'play'; lordXp(S, 25);
   S.totals = freshTotals();
   S.yearStart = yearMark(S);
   note(S, `Seedfall of year ${S.year}. Time to plant.`, 'info', 'season');
@@ -1088,6 +1089,8 @@ export const BAND_NAMES = ['The Oak Guard', 'The Cresswall Watch', 'The Reach Ri
 export const FOES = {
   augers: { name: 'Augers', each: 1, speed: 2, blurb: 'Raiders from a cliff eyrie, fast and in flocks. They carry off grain.' },
   processed: { name: 'Gray wanderers', each: 0.6, speed: 0.7, blurb: 'The Processed: folk with black eyes, emptied by the Wither. They can be brought back.' },
+  // Milestone 17 (draft): in deep winter, from the second year, hungry wolves come out of the woods for the flocks.
+  wolves: { name: 'Wolves', each: 0.9, speed: 1.3, blurb: 'Hungry in the deep winter. They go for the sheepfolds and pastures.' },
 };
 export const EYRIE = { base: 24, perYear: 3, reward: 80 };
 // Old holds from before the Reach was lost, each guarded by stone golems. They never leave their walls.
@@ -1197,7 +1200,7 @@ export const CALLINGS = {
   farmhands: { name: 'Farmhands', from: null, cost: 40, blurb: 'Pitchforks and flails. Cheap to muster and steady.', heal: 3, vs: {} },
   woodcutters: { name: 'Woodcutters', from: 'woodcut', cost: 50, blurb: 'Axes and hard hands. Much stronger among trees.', forest: 0.35, vs: {} },
   quarrymen: { name: 'Quarrymen', from: 'quarry', cost: 55, blurb: 'Hammers and picks. They break stone golems even without forged steel.', vs: { hold: 1.6 }, stone: true },
-  hunters: { name: 'Hunters', from: 'lodge', cost: 60, blurb: 'Gideon\u2019s bowmen. They bring down flyers.', vs: { augers: 1.5, eyrie: 1.3 } },
+  hunters: { name: 'Hunters', from: 'lodge', cost: 60, blurb: 'Gideon\u2019s bowmen. They bring down flyers and wolves.', vs: { augers: 1.5, eyrie: 1.3, wolves: 1.5 } },
   dockhands: { name: 'Dockhands', from: 'dock', cost: 55, blurb: 'Hooks, nets and quick feet. Fast, and good against flocks.', speed: 1.3, vs: { augers: 1.25 } },
   scouts: { name: 'Scouts', from: 'roofs', cost: 55, blurb: 'The Fox\u2019s watchers. The fastest band in the Reach.', speed: 1.5, vs: { augers: 1.1 } },
   smiths: { name: 'Smiths', from: 'forge', cost: 70, blurb: 'Erwin\u2019s smiths in their own mail. Hit hard and get hurt less.', pow: 1.15, hurt: 0.8, stone: true, vs: {} },
@@ -1239,7 +1242,7 @@ export const bandPower = (S, b, vs = null) => {
   const C = callingOf(b);
   const forest = inForest(S, b.x, b.y) ? 1 + bonus(S, 'forest') + (C.forest || 0) : 1;
   const against = vs ? (C.vs[vs] || 1) * (vs === 'hold' && !breaksStone(S, b) ? HOLD.unforged : 1) : 1;
-  return b.men * BAND.each * (1 + 2 * bonus(S, 'tools')) * (0.4 + 0.6 * b.hp / 100) * forest * (gearOf(b, 'arms').pow || 1) * (C.pow || 1) * rankOf(b).pow * (1 + 0.05 * bandSkill(S, b)) * (1 + relicBonus(S, 'bands')) * against;
+  return lordGift(S, 'arms') * (lordCharging(S) ? 1.5 : 1) * b.men * BAND.each * (1 + 2 * bonus(S, 'tools')) * (0.4 + 0.6 * b.hp / 100) * forest * (gearOf(b, 'arms').pow || 1) * (C.pow || 1) * rankOf(b).pow * (1 + 0.05 * bandSkill(S, b)) * (1 + relicBonus(S, 'bands')) * against;
 };
 // Why a band can't take the next step of a kind of gear, or ''.
 export function gearWhyNot(S, b, slot) {
@@ -1332,8 +1335,11 @@ function fight(S, b, f) {
     const lost = fp / bp > 0.75 && bandHurt(b) > 0.5 ? 1 : 0;
     if (lost) { b.men -= lost; S.people -= lost; S.totals.fell += lost; }
     if (f.kind === 'augers') {
-      S.totals.turned++; S.life.turned++;
+      S.totals.turned++; S.life.turned++; lordXp(S, 10);
       note(S, `${b.name} drove off ${f.n} Augers${lost ? `. One of the band fell` : ''}.`, 'good', 'victory');
+    } else if (f.kind === 'wolves') {
+      S.totals.turned++; S.life.turned++;
+      note(S, `${b.name} drove ${f.n} wolves back into the woods${lost ? `. One of the band fell` : ''}.`, 'good', 'victory');
     } else {
       // Simonus's song brings the Processed back to themselves; without it they are led beyond the border.
       // Simonus's song or the Keepers bring the Processed back to themselves; without them they are led beyond the border.
@@ -1346,6 +1352,7 @@ function fight(S, b, f) {
         note(S, n ? `${b.name} brought ${f.n} gray wanderers to ${how[0]}. ${how[1]} ${n} remembered themselves and stayed.` : `${b.name} brought the wanderers to ${how[0]}. They remembered themselves, but with no beds or grain to spare they went on west.`, 'good', 'victory');
       } else note(S, `${b.name} led ${f.n} gray wanderers gently out of the Reach. A minstrels\u2019 hall or a Keepers\u2019 house might have brought them back.`, 'info', 'victory');
     }
+    if (f.kind !== 'augers') lordXp(S, 8);
     S.foes = S.foes.filter((o) => o !== f);
   } else {
     b.hp = Math.max(5, b.hp - Math.round(50 * bandHurt(b)));
@@ -1364,7 +1371,7 @@ function assault(S, b, e) {
   const k = keepOf(S);
   for (const o of side) if (o !== b) { o.hp = Math.max(10, o.hp - Math.round(30 * bandHurt(o))); o.tx = k.x + 1; o.ty = k.y + 2.2; o.goal = null; }
   if (bp >= ep) {
-    e.cleared = true; S.totals.eyries++; S.life.eyries++;
+    e.cleared = true; S.totals.eyries++; S.life.eyries++; lordXp(S, 40);
     won(S, side);
     b.hp = Math.max(10, b.hp - Math.round(40 * bandHurt(b)));
     S.crowns += EYRIE.reward; clampCrowns(S);
@@ -1385,7 +1392,7 @@ function assaultHold(S, b, h) {
   const k = keepOf(S);
   for (const o of side) if (o !== b) { o.hp = Math.max(10, o.hp - Math.round(30 * bandHurt(o))); o.tx = k.x + 1; o.ty = k.y + 2.2; o.goal = null; }
   if (bp >= hp) {
-    h.cleared = true; S.totals.holds = (S.totals.holds || 0) + 1; S.life.holds = (S.life.holds || 0) + 1;
+    h.cleared = true; S.totals.holds = (S.totals.holds || 0) + 1; S.life.holds = (S.life.holds || 0) + 1; lordXp(S, 40);
     won(S, side);
     b.hp = Math.max(10, b.hp - Math.round(45 * bandHurt(b)));
     S.crowns += HOLD.crowns; clampCrowns(S); S.stone += HOLD.stone; S.totals.stone += HOLD.stone;
@@ -1432,11 +1439,11 @@ function unitsDaily(S) {
   if ((S.towers || []).some((t) => t.fixed) && S.foes.length) towerShots(S, rng(S.seed * 3 + S.year * 977 + S.day * 7));
   for (const f of S.foes) {
     f.ox = f.x; f.oy = f.y;
-    const tgt = f.kind === 'augers' ? S.buildings.find((o) => o.id === f.target) || k : k;
+    const tgt = f.target != null ? S.buildings.find((o) => o.id === f.target) || k : k;
     const there = step(f, tgt.x + 0.5, tgt.y + 0.5, FOES[f.kind].speed);
     if (!f.warned && seenFoe(S, f)) {
       f.warned = true;
-      note(S, f.kind === 'augers' ? `Augers are in sight, heading for the ${BUILDINGS[tgt.kind].levels[tgt.level].name.toLowerCase()}.` : 'Gray wanderers are in sight, walking toward the keep.', 'warn', 'alarm');
+      note(S, f.kind === 'augers' ? `Augers are in sight, heading for the ${BUILDINGS[tgt.kind].levels[tgt.level].name.toLowerCase()}.` : f.kind === 'wolves' ? `Wolves are out of the woods, heading for the ${BUILDINGS[tgt.kind].levels[tgt.level].name.toLowerCase()}.` : 'Gray wanderers are in sight, walking toward the keep.', 'warn', 'alarm');
     }
     if (there) f.arrived = true;
   }
@@ -1458,11 +1465,122 @@ function unitsDaily(S) {
       const tgt = S.buildings.find((o) => o.id === f.target);
       if (tgt && tgt.kind !== 'keep') tgt.cond = Math.max(0, tgt.cond - 25);
       note(S, `Augers struck${tgt ? ` the ${BUILDINGS[tgt.kind].levels[tgt.level].name.toLowerCase()}` : ''} and carried off ${take} grain.`, 'bad', 'raid');
+    } else if (f.kind === 'wolves') {
+      const tgt = S.buildings.find((o) => o.id === f.target);
+      if (tgt && tgt.kind !== 'keep') tgt.cond = Math.max(0, tgt.cond - 35);
+      const take = Math.min(Math.round(S.grain), f.n * 6);
+      S.grain -= take; S.totals.wolves = (S.totals.wolves || 0) + 1; S.mood = Math.max(0, S.mood - 3);
+      note(S, `Wolves got into the ${tgt ? BUILDINGS[tgt.kind].levels[tgt.level].name.toLowerCase() : 'flocks'} and killed sheep worth ${take} grain.`, 'bad', 'raid');
     } else {
       S.mood = Math.max(0, S.mood - 6);
       note(S, 'The gray wanderers drifted through the Reach and out again. Folk are shaken.', 'bad', 'sad');
     }
   }
+}
+
+// ---------- the lord of the keep ----------
+// The player's own character: a name, Lord or Lady, and one of four callings. The lord grows with the Reach,
+// earning experience as it is built, defended and held, and gains a level at each mark up to ten. Each calling
+// helps all the time (a passive gift that grows with each level) and has three deeds the lord can do, the second
+// and third learned at levels 4 and 7, each with a rest of some days before it can be done again.
+// Callings, gifts, deeds and numbers are all drafts.
+export const LORD_XP = [0, 30, 75, 135, 210, 300, 410, 540, 690, 860];
+export const LORD_MAX = LORD_XP.length;
+export const LORD_NAMES = ['Aldric', 'Maren', 'Tobin', 'Isolde', 'Corwen', 'Elspeth', 'Bram', 'Wynn', 'Hollis', 'Rowan', 'Edda', 'Garrick'];
+export const LORD_CLASSES = {
+  steward: { name: 'Steward', icon: 'ic-papers', blurb: 'Keeps the ledgers. The Reach pays more tithe and less upkeep.',
+    gift: 'tithe', per: 0.03, giftText: (v) => `Tithe up by ${v} in 100, upkeep down by ${v} in 100`,
+    deeds: [
+      { id: 'marketday', name: 'Market day', lv: 1, rest: 28, text: 'Call a market day at the keep: crowns from every household, 3 for each of the folk.' },
+      { id: 'goodwill', name: 'Open the hall', lv: 4, rest: 42, text: 'Feed and hear the folk at the keep. Spirits rise by 12.' },
+      { id: 'audit', name: 'Mend the ledgers', lv: 7, rest: 70, text: 'Every worn building is mended halfway back to whole.' },
+    ] },
+  marshal: { name: 'Marshal', icon: 'ic-muster', blurb: 'A soldier. Bands fight harder and heal faster.',
+    gift: 'arms', per: 0.04, giftText: (v) => `Bands fight ${v} in 100 harder`,
+    deeds: [
+      { id: 'rally', name: 'Rally the bands', lv: 1, rest: 21, text: 'Every band is healed to full.' },
+      { id: 'drill', name: 'Hard drill', lv: 4, rest: 35, text: 'Every band still training is ready at once.' },
+      { id: 'charge', name: 'Lead the charge', lv: 7, rest: 56, text: 'For the next 7 days, bands fight half again as hard.' },
+    ] },
+  mason: { name: 'Master builder', icon: 'ic-stone', blurb: 'Grew up among masons. Building goes faster and buildings wear more slowly.',
+    gift: 'build', per: 0.05, giftText: (v) => `Building ${v} in 100 faster`,
+    deeds: [
+      { id: 'allhands', name: 'All hands', lv: 1, rest: 28, text: 'Every building site jumps ahead by 4 days of work.' },
+      { id: 'stonerun', name: 'Stone from the old walls', lv: 4, rest: 42, text: 'Bring in 60 stone from the ruins in the Reach.' },
+      { id: 'mendall', name: 'Mend the Reach', lv: 7, rest: 70, text: 'Every building in the Reach is mended to whole.' },
+    ] },
+  woodward: { name: 'Woodward', icon: 'ic-seed', blurb: 'Knows field and forest. Harvests and timber grow, and fires catch less often.',
+    gift: 'land', per: 0.03, giftText: (v) => `Harvests and timber up by ${v} in 100`,
+    deeds: [
+      { id: 'gather', name: 'Gather the woods', lv: 1, rest: 21, text: 'Bring in 40 timber and 20 grain from the woods.' },
+      { id: 'firebreak', name: 'Cut firebreaks', lv: 4, rest: 35, text: 'Every fire goes out, and none catch for 28 days.' },
+      { id: 'greenward', name: 'Ward the green', lv: 7, rest: 84, text: 'Push the Wither back by a tile along the whole east.' },
+    ] },
+};
+export const LORD_ORDER = ['steward', 'marshal', 'mason', 'woodward'];
+export function newLord(name = 'Aldric', cls = 'steward', title = 'Lord') {
+  return { name: String(name).slice(0, 18) || 'Aldric', title: title === 'Lady' ? 'Lady' : 'Lord', cls: LORD_CLASSES[cls] ? cls : 'steward', xp: 0, lv: 1, ready: {}, made: false, charge: 0, firebreak: 0 };
+}
+export const lordName = (S) => (S.lord ? `${S.lord.title} ${S.lord.name}` : 'The lord');
+export const lordClass = (S) => LORD_CLASSES[(S.lord && S.lord.cls) || 'steward'];
+// The lord's passive gift for one kind of help, as a multiplier (1 when the calling doesn't give it).
+export function lordGift(S, kind) {
+  if (!S.lord) return 1;
+  const C = LORD_CLASSES[S.lord.cls];
+  return C && C.gift === kind ? 1 + C.per * S.lord.lv : 1;
+}
+export const lordGiftPct = (S) => Math.round(lordClass(S).per * (S.lord ? S.lord.lv : 1) * 100);
+export function lordXp(S, n) {
+  const L = S.lord; if (!L || n <= 0) return;
+  L.xp += n;
+  while (L.lv < LORD_MAX && L.xp >= LORD_XP[L.lv]) {
+    L.lv++;
+    const learned = lordClass(S).deeds.find((d) => d.lv === L.lv);
+    note(S, `${lordName(S)} is now level ${L.lv}.${learned ? ` New deed: ${learned.name}.` : ''}`, 'good', 'levelup');
+  }
+}
+export function lordDeeds(S) { return lordClass(S).deeds.map((d) => ({ ...d, locked: !S.lord || S.lord.lv < d.lv, waits: Math.max(0, ((S.lord && S.lord.ready[d.id]) || 0) - dayNo(S)) })); }
+const dayNo = (S) => (S.year - 1) * DAYS_PER_YEAR + S.day;
+export function lordDeedWhyNot(S, id) {
+  const d = lordDeeds(S).find((o) => o.id === id);
+  if (!d) return 'No such deed.';
+  if (d.locked) return `Learned at level ${d.lv}.`;
+  if (d.waits > 0) return `Ready in ${d.waits} day${d.waits === 1 ? '' : 's'}.`;
+  if (S.phase !== 'play') return 'Not now.';
+  if (id === 'rally' && !S.bands.some((b) => b.hp < 100)) return 'Every band is whole.';
+  if (id === 'drill' && !S.bands.some((b) => b.train > 0)) return 'No band is training.';
+  if (id === 'charge' && !S.bands.length) return 'There are no bands.';
+  if (id === 'allhands' && !S.buildings.some((b) => b.work > 0)) return 'Nothing is being built.';
+  if ((id === 'audit' || id === 'mendall') && !S.buildings.some((b) => b.kind !== 'keep' && b.work <= 0 && b.cond < 100)) return 'Nothing needs mending.';
+  if (id === 'greenward' && witherDepth(S) <= 0.6) return 'The Wither is as far back as it goes.';
+  return '';
+}
+export function lordDeed(S, id) {
+  if (lordDeedWhyNot(S, id)) return false;
+  const L = S.lord, d = lordClass(S).deeds.find((o) => o.id === id), who = lordName(S);
+  if (id === 'marketday') { const n = S.people * 3; S.crowns += n; note(S, `${who} called a market day. ${n} crowns came in.`, 'good', 'coin'); }
+  else if (id === 'goodwill') { S.mood = Math.min(100, S.mood + 12); note(S, `${who} opened the hall to the folk. Spirits are higher.`, 'good', 'feast'); }
+  else if (id === 'audit') { for (const b of S.buildings) if (b.kind !== 'keep' && b.work <= 0) b.cond = Math.min(100, b.cond + (100 - b.cond) / 2); note(S, `${who} went through the ledgers. Worn buildings are mended halfway.`, 'good', 'built'); }
+  else if (id === 'rally') { for (const b of S.bands) b.hp = 100; note(S, `${who} rallied the bands. Every band is whole again.`, 'good', 'muster'); }
+  else if (id === 'drill') { for (const b of S.bands) if (b.train > 0) b.train = 0; note(S, `${who} drilled the new bands hard. They are ready.`, 'good', 'muster'); }
+  else if (id === 'charge') { L.charge = dayNo(S) + 7; note(S, `${who} rides with the bands. For 7 days they fight half again as hard.`, 'good', 'muster'); }
+  else if (id === 'allhands') { for (const b of S.buildings) if (b.work > 0) { b.work = Math.max(0, b.work - 4); if (b.work <= 0) { b.work = 0; note(S, `${lvl(b).name} finished.`, 'info', 'built'); quarterDone(S, b); } } note(S, `${who} called all hands to the building sites.`, 'good', 'built'); }
+  else if (id === 'stonerun') { S.stone = (S.stone || 0) + 60; note(S, `${who} brought 60 stone in from the old walls.`, 'good', 'built'); }
+  else if (id === 'mendall') { for (const b of S.buildings) if (b.kind !== 'keep' && b.work <= 0) { b.cond = 100; b.burnt = false; } note(S, `${who} set every mason to work. The Reach is whole again.`, 'good', 'built'); }
+  else if (id === 'gather') { S.timber += 40; S.grain = Math.min(store(S), S.grain + 20); note(S, `${who} led the folk into the woods. 40 timber and 20 grain came in.`, 'good', 'harvest'); }
+  else if (id === 'firebreak') { for (const b of S.buildings) b.fire = 0; L.firebreak = dayNo(S) + 28; note(S, `${who} had firebreaks cut. No fire will catch for 28 days.`, 'good', 'splash'); }
+  else if (id === 'greenward') { for (let y = 0; y < S.wither.length; y++) S.wither[y] = Math.max(0.5, S.wither[y] - 1); note(S, `${who} walked the east with the Keepers' blessing. The Wither drew back.`, 'good', 'wither'); }
+  L.ready[id] = dayNo(S) + d.rest;
+  return true;
+}
+export const lordCharging = (S) => !!(S.lord && S.lord.charge > dayNo(S));
+export const lordFirebreak = (S) => !!(S.lord && S.lord.firebreak > dayNo(S));
+// A lord for a Reach saved before lords existed: experience from the years already held and the folk gathered.
+export function lordFor(S) {
+  const L = newLord(LORD_NAMES[S.seed % LORD_NAMES.length], 'steward');
+  L.xp = 25 * Math.max(0, S.year - 1) + Math.round(S.people);
+  while (L.lv < LORD_MAX && L.xp >= LORD_XP[L.lv]) L.lv++;
+  return L;
 }
 // Each Restday: the Wither moves, and new flocks and wanderers set out.
 function threatsWeekly(S) {
@@ -1503,7 +1621,16 @@ function threatsWeekly(S) {
     const x = MAP_W - 1;
     S.foes.push({ id: S.unitId++, kind: 'processed', n: 2 + Math.floor(r() * 3) + Math.floor(S.year / 2), x, y, ox: x, oy: y });
   }
+  // Wolves: in deep winter from the second year, a pack comes out of the nearest woods for a pasture.
+  const folds = S.buildings.filter((b) => b.kind === 'pasture' && b.work <= 0);
+  if (WINTER_MONTHS.includes(m) && S.year >= 2 && folds.length && !S.foes.some((f) => f.kind === 'wolves') && r() < WOLVES.chance) {
+    const t = folds[Math.floor(r() * folds.length)];
+    let best = null;
+    for (let y = 0; y < MAP_H; y++) for (let x = 0; x < MAP_W; x++) if (tileAt(S, x, y) === 'forest' && !inReach(S, x, y)) { const d = Math.hypot(x - t.x, y - t.y); if (d >= 5 && (!best || d < best.d)) best = { x, y, d }; }
+    if (best) S.foes.push({ id: S.unitId++, kind: 'wolves', n: 3 + Math.floor(r() * 2) + Math.floor(S.year / 3), x: best.x, y: best.y, ox: best.x, oy: best.y, target: t.id });
+  }
 }
+export const WOLVES = { chance: 0.3 };
 
 
 // ---------- hero tasks, the falling star and the harvest fair ----------
@@ -1661,6 +1788,8 @@ export function restore(text) {
     if (S.star && !Number.isFinite(S.star.x)) S.star = null; if (S.star === undefined) S.star = null;
     for (const k of ['starIron', 'fairYear', 'fairWeeks', 'papers', 'pedlarYear', 'seedYear', 'floodYear']) if (!Number.isFinite(S[k])) S[k] = 0;
     if (!MAPS[S.map]) S.map = 'vale';
+    if (!S.lord || typeof S.lord !== 'object' || !LORD_CLASSES[S.lord.cls]) S.lord = lordFor(S);
+    else { const d = newLord(); for (const k of Object.keys(d)) if (S.lord[k] == null) S.lord[k] = d[k]; }
     if (!Number.isFinite(S.feastWeeks)) S.feastWeeks = 0;
     if (!Number.isFinite(S.feastSeason)) S.feastSeason = -1;
     for (const b of S.buildings) if (!Number.isFinite(b.cond)) b.cond = 100;
