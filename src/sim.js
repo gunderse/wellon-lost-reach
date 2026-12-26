@@ -1,18 +1,18 @@
 // The Lost Reach: the game's rules, with no drawing or page code, so tests can run it in Node.
-// Milestone 1 (greybox): a map, the keep, fields, cottages, granaries and woodcutters' camps,
+// Milestone 1 (graybox): a map, the keep, fields, cottages, granaries and woodcutters' camps,
 // one Wellon year of seasons, settlers, food, crowns, timber and the year's end.
 // Milestone 5: titles, Ouldeon's scenes and the three roads to victory (all names and lines drafts).
 // Milestone 2: stone, counting-houses, a market, upkeep and wear, feasts. Milestone 3: quarters and
 // the heroes who settle them. Milestone 4: the Wither, Auger raids, the Processed, and bands.
 // Quarter names, bonuses, every hero line, band names and threat numbers are drafts for Eric.
 
-export const VERSION = '0.18.0';
+export const VERSION = '0.19.0';
 export const SAVE_KEY = 'lr-save';
 
 // The Wellon year as the game counts it, from planting to the end of winter. Month names are
 // canon (the bible's calendar); starting the game year at Seedfall is a game choice.
 export const MONTHS = ['Seedfall', 'Greenrise', 'Longlight', 'Highsun', 'Goldturn', 'Reaping',
-  'Ashfall', 'Greymarch', 'Ironmonth', 'Stillmarch', 'Deepcold', 'Thawrise'];
+  'Ashfall', 'Graymarch', 'Ironmonth', 'Stillmarch', 'Deepcold', 'Thawrise'];
 export const SEASONS = ['spring', 'spring', 'spring', 'summer', 'summer', 'summer',
   'autumn', 'autumn', 'autumn', 'winter', 'winter', 'winter'];
 export const DAYS_PER_MONTH = 28; // four weeks, each ending on a Restday
@@ -121,6 +121,17 @@ export const BUILDINGS = {
       { name: 'Fishing wharf', cost: { crowns: 150, timber: 60, stone: 25 }, days: 13, jobs: 4, fish: 17, upkeep: 2 },
     ],
   },
+  // Milestone 16 (draft): flocks and herds on open grass. Milk and mutton for the granaries every week, and
+  // wool that sells for crowns, twice as well with a market. Names and numbers are drafts.
+  pasture: {
+    name: 'Sheepfold', on: ['grass'],
+    blurb: 'Sheep, then cows. Milk and mutton for the granaries every week, less in winter, and wool that sells for crowns, more with a market.',
+    levels: [
+      { name: 'Sheepfold', cost: { crowns: 30, timber: 20 }, days: 5, jobs: 2, milk: 4, wool: 3 },
+      { name: 'Pasture', cost: { crowns: 70, timber: 30 }, days: 9, jobs: 3, milk: 7, wool: 5, upkeep: 1 },
+      { name: 'Dairy farm', cost: { crowns: 140, timber: 50, stone: 20 }, days: 13, jobs: 4, milk: 11, wool: 7, upkeep: 2 },
+    ],
+  },
   well: {
     name: 'Well', on: ['grass', 'hill'],
     blurb: 'Water for a bucket line. Fires within four tiles of a well are caught early and put out.',
@@ -176,7 +187,7 @@ export const BUILDINGS = {
   },
   keepers: {
     name: 'Keepers\u2019 house', on: ['grass', 'hill'], unique: true, quarter: true, hero: 'gerren',
-    blurb: 'Keeper Gerren and the Keepers tend the hurt. Bands heal faster, grey wanderers are brought back to themselves, and the Wither is held off a little.',
+    blurb: 'Keeper Gerren and the Keepers tend the hurt. Bands heal faster, gray wanderers are brought back to themselves, and the Wither is held off a little.',
     levels: [
       { name: 'Keepers\u2019 house', cost: { crowns: 80, timber: 40, stone: 20 }, days: 8, jobs: 2, heal: 6, turn: 1, ward: 0.08, mood: 2, upkeep: 1 },
       { name: 'Keepers\u2019 hall', cost: { crowns: 140, timber: 60, stone: 40 }, days: 11, jobs: 3, heal: 10, turn: 1, ward: 0.13, mood: 3, upkeep: 2 },
@@ -184,7 +195,7 @@ export const BUILDINGS = {
     ],
   },
 };
-export const BUILD_ORDER = ['field', 'cottage', 'granary', 'woodcut', 'quarry', 'mine', 'fishery', 'well', 'counting', 'market'];
+export const BUILD_ORDER = ['field', 'cottage', 'granary', 'woodcut', 'quarry', 'mine', 'fishery', 'pasture', 'well', 'counting', 'market'];
 export const QUARTER_ORDER = ['forge', 'dock', 'roofs', 'hall', 'lodge', 'keepers'];
 // The Reach has room for four quarters, so two of the six callings go without.
 export const QUARTER_MAX = 4;
@@ -222,14 +233,14 @@ export const HEROES = {
 // Drafts, like the lines above.
 HEROES.gideon = {
   name: 'Gideon', role: 'Woodsman of the lodge', quarter: 'lodge',
-  arrive: 'Good timber, clean water and a forest that hasn\u2019t gone grey yet. I can work with that. My woodsmen will keep your fires lit.',
+  arrive: 'Good timber, clean water and a forest that hasn\u2019t gone gray yet. I can work with that. My woodsmen will keep your fires lit.',
   up: ['More of my folk have come in from the trees. Your woodcutters will learn a thing or two.', 'The whole forest knows us now. If anything comes through it, we\u2019ll hear it first.'],
   say: ['Cut one tree, plant two. The forest remembers who treats it well.', 'There\u2019s deer on the east ridge again. That\u2019s a good sign.', 'Never fight in the open if the trees will have you.'],
 };
 HEROES.gerren = {
   name: 'Keeper Gerren', role: 'Keeper of the house', quarter: 'keepers',
   arrive: 'The Keepers go where folk are hurting, and the east is hurting. Give us a roof and a fire, and we\u2019ll do what we can.',
-  up: ['More beds for the hurt, and more hands to tend them. Brother Anselm sends biscuits, which helps more than you\u2019d think.', 'The grey ones come to our door on their own now. They know they\u2019ll be welcome.'],
+  up: ['More beds for the hurt, and more hands to tend them. Brother Anselm sends biscuits, which helps more than you\u2019d think.', 'The gray ones come to our door on their own now. They know they\u2019ll be welcome.'],
   say: ['Nobody the Wither takes is lost for good. Not while someone remembers their name.', 'Rest is a kind of medicine. Your bands should take more of it.', 'Patience mends most things. The rest takes patience and a good needle.'],
 };
 export const HERO_ORDER = ['erwin', 'pike', 'fox', 'simonus', 'gideon', 'gerren'];
@@ -261,7 +272,7 @@ const fbm = (x, y, seed) => (noise(x, y, seed) * 0.6 + noise(x * 2.1, y * 2.1, s
 export const MAPS = {
   vale: { name: 'The Green Vale', blurb: 'Good grass, a river and woods close by. The gentlest start.', rock: 0.68, hill: 0.58, forest: 0.56, holds: 2, eyries: 2, wither: 1, coast: false, towers: 2 },
   ridge: { name: 'The High Ridge', blurb: 'Hills and rock all round. Little farmland, a quarter more ore and three old holds.', rock: 0.64, hill: 0.52, forest: 0.6, holds: 3, eyries: 2, wither: 0.8, coast: false, ore: 1.25, towers: 3 },
-  shore: { name: 'The Grey Shore', blurb: 'The sea along the south. Docks trade a third more, but three Auger eyries.', rock: 0.7, hill: 0.6, forest: 0.56, holds: 2, eyries: 3, wither: 1.1, coast: true, sea: 1.3, towers: 2 },
+  shore: { name: 'The Gray Shore', blurb: 'The sea along the south. Docks trade a third more, but three Auger eyries.', rock: 0.7, hill: 0.6, forest: 0.56, holds: 2, eyries: 3, wither: 1.1, coast: true, sea: 1.3, towers: 2 },
 };
 export const MAP_ORDER = ['vale', 'ridge', 'shore'];
 export const mapOf = (S) => MAPS[S.map] || MAPS.vale;
@@ -550,7 +561,7 @@ export function moodTarget(S) {
   if (S.starvedWeeks > 0) m -= 25;
   if (S.feastWeeks > 0) m += 10;
   m += Math.min(2, towersFixed(S)) * TOWER.mood + trade(S).mood + bonus(S, 'song') + bonus(S, 'mood') + relicBonus(S, 'mood') + (S.fairWeeks > 0 ? 8 : 0);
-  // Grey-eyed wanderers inside the Reach unsettle folk, and so does the Wither on their doorsteps.
+  // Gray-eyed wanderers inside the Reach unsettle folk, and so does the Wither on their doorsteps.
   if ((S.foes || []).some((f) => f.kind === 'processed' && inReach(S, Math.round(f.x), Math.round(f.y)))) m -= 8;
   const grey = S.buildings.filter((b) => withered(S, b.x, b.y)).length;
   if (grey) m -= Math.min(10, grey * 2);
@@ -576,7 +587,7 @@ export function foodLasts(S, people = S.people) {
   const st = Math.min(1, Math.max(0, people - bandMen(S)) / Math.max(1, jobs(S)));
   let perWeek = 0;
   for (const b of S.buildings) if (b.kind === 'field' && !withered(S, b.x, b.y)) { const l = working(b); if (l) perWeek += l.grain * st * fitness(b) * tools(S); }
-  const cap = store(S), fishWk = fishWeekly(S, st);
+  const cap = store(S), fishWk = fishWeekly(S, st) + milkWeekly(S, st);
   let g = S.grain;
   const longlight = EARLY_MONTHS[0] * DAYS_PER_MONTH;
   let d = S.day, weeks = 0, crossed = false;
@@ -591,6 +602,18 @@ export function foodLasts(S, people = S.people) {
     weeks++;
   }
   return { enough: !crossed, weeks, dayOut: crossed ? d : null };
+}
+// Milk and mutton from the pastures, before the winter cut.
+export function milkWeekly(S, st) {
+  let f = 0;
+  for (const b of S.buildings) if (b.kind === 'pasture' && !withered(S, b.x, b.y)) { const l = working(b); if (l) f += l.milk * st * fitness(b) * tools(S); }
+  return f * tradeBoost(S, 'farm');
+}
+export const WOOL_PRICE = { plain: 1, market: 2 };
+export function woolWeekly(S, st) {
+  let w = 0;
+  for (const b of S.buildings) if (b.kind === 'pasture' && !withered(S, b.x, b.y)) { const l = working(b); if (l) w += l.wool * st * fitness(b); }
+  return w * (S.buildings.some((b) => b.kind === 'market' && working(b)) ? WOOL_PRICE.market : WOOL_PRICE.plain);
 }
 export function fishWeekly(S, st) {
   let f = 0;
@@ -624,6 +647,11 @@ function restday(S) {
   // Fish from the fishers' huts, every week, half in winter, more on the sea.
   const fish = Math.round(fishWeekly(S, st) * (winter ? 0.5 : 1));
   if (fish > 0) { S.grain += fish; S.totals.fish = (S.totals.fish || 0) + fish; }
+  // Milk and mutton from the pastures, a quarter less in winter, and wool sold for crowns.
+  const milk = Math.round(milkWeekly(S, st) * (winter ? 0.75 : 1));
+  if (milk > 0) { S.grain += milk; S.totals.milk = (S.totals.milk || 0) + milk; }
+  const wool = Math.round(woolWeekly(S, st));
+  if (wool > 0) { S.crowns += wool; S.totals.wool = (S.totals.wool || 0) + wool; }
   // Stone.
   let sn = 0;
   for (const b of S.buildings) if (b.kind === 'quarry') { const l = working(b); if (l) sn += l.stone * st * (winter ? 0.5 : 1) * fitness(b) * tools(S); }
@@ -714,7 +742,7 @@ export function pathTiles(S) {
   if (k) {
     const sx = k.x + 1, sy = k.y + 2;
     const walk = (x, y) => { const t = tileAt(S, x, y); return (t === 'grass' || t === 'hill' || t === 'ford') && !buildingAt(S, x, y) && !(S.towers || []).some((o) => o.x === x && o.y === y); };
-    // one search from the door, then each building's nearest walkable neighbour traces back to it
+    // one search from the door, then each building's nearest walkable neighbor traces back to it
     const prev = new Map(), q = [[sx, sy]]; prev.set(sx + ',' + sy, null);
     for (let i = 0; i < q.length && i < 2000; i++) {
       const [x, y] = q[i];
@@ -742,7 +770,7 @@ export function weatherOf(S, day = S.day) {
   return h < 0.1 ? 'rain' : null; // a dry summer
 }
 // Fire: thatch catches in the dry months. A well within four tiles catches it early; otherwise it burns
-// three days, can spread to a neighbour, and leaves the building in ruin until it mends. Rain puts it out.
+// three days, can spread to a neighbor, and leaves the building in ruin until it mends. Rain puts it out.
 // Floods: in Thawrise the river can rise over the fields beside it, which then grow better for the silt.
 // Numbers and wording are drafts.
 export const FIRE = { months: [3, 4, 5], chance: 0.008, days: 3, spread: 0.15, well: 4, fight: 10, burns: ['cottage', 'granary', 'woodcut', 'market', 'counting', 'fishery', 'well'] };
@@ -828,10 +856,10 @@ function dayStep(S) {
 
 // ---------- the folk of the Reach, one by one ----------
 // Every soul has a name, the trade they work, and how skilled they are in each trade. Folk work where the Reach
-// needs hands, unless the player sets one to a trade; working, or practising instead of working, makes them better.
+// needs hands, unless the player sets one to a trade; working, or practicing instead of working, makes them better.
 // A skilled trade brings in more, and a band mustered from a trade fights with that trade's skill. All drafts.
 export const TRADES = {
-  farm: { name: 'Farmer', work: 'Farming', at: ['field'], calling: 'farmhands' },
+  farm: { name: 'Farmer', work: 'Farming', at: ['field', 'pasture'], calling: 'farmhands' },
   wood: { name: 'Woodcutter', work: 'Felling timber', at: ['woodcut'], calling: 'woodcutters' },
   stone: { name: 'Quarryman', work: 'Cutting stone', at: ['quarry'], calling: 'quarrymen' },
   mine: { name: 'Miner', work: 'Digging ore', at: ['mine'], calling: 'quarrymen' },
@@ -859,7 +887,7 @@ function newPerson(S, trade) {
   xp[born] = Math.floor(r() * 12); // some come already knowing a little of a trade
   return { id, name: `${FIRST[Math.floor(r() * FIRST.length)]} ${LAST[Math.floor(r() * LAST.length)]}`, trade: born, pin: false, practise: false, band: null, xp, seed: r() };
 }
-// Folk not in a band and not practising do the work.
+// Folk not in a band and not practicing do the work.
 export const practising = (S) => (S.folk || []).filter((p) => p.practise && !p.band).length;
 // Job places by trade, from the buildings that are working.
 export function tradeJobs(S) {
@@ -1002,7 +1030,7 @@ export const TITLES = [
   { name: 'Marcher', people: 45, mood: 55, deed: 'turned', deedText: 'Turn back a flock of Augers', reward: 160,
     line: 'They call you Marcher because you hold a border. Hold it well, and one day there will be no need of the word.' },
   { name: 'Lord of the Reach', people: 80, mood: 60, deed: 'quarters3', deedText: 'Settle three quarters', reward: 240,
-    line: 'Lord of the Reach. I have written that title in the margin of an old map, where the Reach was only a smudge of grey. I shall have to draw it again.' },
+    line: 'Lord of the Reach. I have written that title in the margin of an old map, where the Reach was only a smudge of gray. I shall have to draw it again.' },
   { name: 'Lord Protector of the East', people: 130, mood: 65, deed: 'eyrie', deedText: 'Break an Auger eyrie', reward: 400,
     line: 'Lord Protector of the East. A falling star took this land from Wellon, and you have given it back. The Great Oak will hear of it tonight.' },
 ];
@@ -1059,7 +1087,7 @@ export const BAND = { men: 6, each: 1.6, cost: 50, days: 7, max: 3, speed: 1.6 }
 export const BAND_NAMES = ['The Oak Guard', 'The Cresswall Watch', 'The Reach Riders', 'The Ford Wardens', 'The Hill Spears'];
 export const FOES = {
   augers: { name: 'Augers', each: 1, speed: 2, blurb: 'Raiders from a cliff eyrie, fast and in flocks. They carry off grain.' },
-  processed: { name: 'Grey wanderers', each: 0.6, speed: 0.7, blurb: 'The Processed: folk with black eyes, emptied by the Wither. They can be brought back.' },
+  processed: { name: 'Gray wanderers', each: 0.6, speed: 0.7, blurb: 'The Processed: folk with black eyes, emptied by the Wither. They can be brought back.' },
 };
 export const EYRIE = { base: 24, perYear: 3, reward: 80 };
 // Old holds from before the Reach was lost, each guarded by stone golems. They never leave their walls.
@@ -1068,7 +1096,7 @@ export const HOLD = { base: 34, perYear: 3, crowns: 60, stone: 120, golems: 3, u
 // What the old holds keep: each broken hold gives up one relic with a lasting gift. Names are drafts.
 export const RELICS = {
   horn: { name: 'The Warden\u2019s Horn', text: 'Bands fight a tenth harder.', key: 'bands', v: 0.1 },
-  plough: { name: 'The First Plough', text: 'Fields bring in a tenth more.', key: 'farm', v: 0.1 },
+  plough: { name: 'The First Plow', text: 'Fields bring in a tenth more.', key: 'farm', v: 0.1 },
   level: { name: 'The Stonewright\u2019s Level', text: 'Quarries cut a fifth more stone.', key: 'stone', v: 0.2 },
   charter: { name: 'The Old Charter', text: 'Tithe is a tenth higher.', key: 'tithe', v: 0.1 },
   lamp: { name: 'The Ember Lamp', text: 'The Wither is held off a little in every season.', key: 'ward', v: 0.06 },
@@ -1079,7 +1107,7 @@ export const relicBonus = (S, key) => (S.relics || []).reduce((a, r) => a + (REL
 export const holdsLeft = (S) => (S.holds || []).filter((h) => !h.cleared).length;
 export const holdPower = (S) => HOLD.base + HOLD.perYear * (S.year - 1);
 // Old watchtowers stand in ruins round the Reach. Repaired, the watch sees flocks coming from far off,
-// looses arrows at Augers that pass close, and folk sleep easier. They never shoot the grey wanderers,
+// looses arrows at Augers that pass close, and folk sleep easier. They never shoot the gray wanderers,
 // who can still be brought back. Numbers and wording are drafts.
 export const TOWER = { cost: { crowns: 30, timber: 40, stone: 60 }, range: 3, hit: 0.45, see: 7, mood: 2 };
 export function setupTowers(S) {
@@ -1164,7 +1192,7 @@ function setupThreats(S) {
 export const seenFoe = (S, f) => { if (bonus(S, 'watch') > 0) return true; if ((S.towers || []).some((t) => t.fixed && Math.hypot(t.x - f.x, t.y - f.y) <= TOWER.see)) return true; const k = keepOf(S); return Math.hypot(f.x - k.x - 1, f.y - k.y - 1) <= reachRadius(S) + 4; };
 export const inForest = (S, x, y) => liveForest(S, Math.round(x), Math.round(y)) || (tileAt(S, Math.round(x), Math.round(y)) === 'forest' && !withered(S, Math.round(x), Math.round(y)));
 // What each band is made of: the folk mustered from one kind of work bring that work's skills. All drafts.
-// vs: strength against Augers, grey wanderers, an eyrie or an old hold; forest: more among trees; speed; heal: health back each day.
+// vs: strength against Augers, gray wanderers, an eyrie or an old hold; forest: more among trees; speed; heal: health back each day.
 export const CALLINGS = {
   farmhands: { name: 'Farmhands', from: null, cost: 40, blurb: 'Pitchforks and flails. Cheap to muster and steady.', heal: 3, vs: {} },
   woodcutters: { name: 'Woodcutters', from: 'woodcut', cost: 50, blurb: 'Axes and hard hands. Much stronger among trees.', forest: 0.35, vs: {} },
@@ -1173,7 +1201,7 @@ export const CALLINGS = {
   dockhands: { name: 'Dockhands', from: 'dock', cost: 55, blurb: 'Hooks, nets and quick feet. Fast, and good against flocks.', speed: 1.3, vs: { augers: 1.25 } },
   scouts: { name: 'Scouts', from: 'roofs', cost: 55, blurb: 'The Fox\u2019s watchers. The fastest band in the Reach.', speed: 1.5, vs: { augers: 1.1 } },
   smiths: { name: 'Smiths', from: 'forge', cost: 70, blurb: 'Erwin\u2019s smiths in their own mail. Hit hard and get hurt less.', pow: 1.15, hurt: 0.8, stone: true, vs: {} },
-  wardens: { name: 'Keepers\u2019 wardens', from: 'keepers', cost: 50, blurb: 'Staves and patience. Best with grey wanderers, and they mend fast.', heal: 6, vs: { processed: 1.5 } },
+  wardens: { name: 'Keepers\u2019 wardens', from: 'keepers', cost: 50, blurb: 'Staves and patience. Best with gray wanderers, and they mend fast.', heal: 6, vs: { processed: 1.5 } },
 };
 export const CALLING_ORDER = ['farmhands', 'woodcutters', 'quarrymen', 'hunters', 'dockhands', 'scouts', 'smiths', 'wardens'];
 // Gear each band can be given, step by step. Names, costs and numbers are drafts.
@@ -1185,7 +1213,7 @@ export const GEAR = {
     { name: 'Erwin\u2019s steel', pow: 1.9, cost: { crowns: 120, timber: 10, ore: 30 }, forge: 1, text: 'Steel that never breaks, from a smithy row.' },
     { name: 'Star-iron blades', pow: 2.4, cost: { crowns: 150, timber: 0, ore: 10 }, forge: 1, star: true, text: 'Forged from the fallen star. Only one band can carry them.' },
   ] },
-  armour: { name: 'Armour', tiers: [
+  armour: { name: 'Armor', tiers: [
     { name: 'Homespun', hurt: 1, text: 'Wool and leather aprons.' },
     { name: 'Padded jerkins', hurt: 0.8, cost: { crowns: 25, timber: 10 }, text: 'Quilted coats that take a blow.' },
     { name: 'Mail shirts', hurt: 0.62, cost: { crowns: 70, timber: 0, ore: 20 }, forge: 0, text: 'Riveted rings from a forge-yard.' },
@@ -1315,8 +1343,8 @@ function fight(S, b, f) {
         while (n > 0 && !foodLasts(S, S.people + n).enough) n--;
         S.people += n; S.totals.brought += n; S.totals.arrived += n; S.life.brought += n;
         const how = song ? ['the hall', 'Simonus sang, and'] : ['the Keepers\u2019 house', 'Keeper Gerren sat with them, and'];
-        note(S, n ? `${b.name} brought ${f.n} grey wanderers to ${how[0]}. ${how[1]} ${n} remembered themselves and stayed.` : `${b.name} brought the wanderers to ${how[0]}. They remembered themselves, but with no beds or grain to spare they went on west.`, 'good', 'victory');
-      } else note(S, `${b.name} led ${f.n} grey wanderers gently out of the Reach. A minstrels\u2019 hall or a Keepers\u2019 house might have brought them back.`, 'info', 'victory');
+        note(S, n ? `${b.name} brought ${f.n} gray wanderers to ${how[0]}. ${how[1]} ${n} remembered themselves and stayed.` : `${b.name} brought the wanderers to ${how[0]}. They remembered themselves, but with no beds or grain to spare they went on west.`, 'good', 'victory');
+      } else note(S, `${b.name} led ${f.n} gray wanderers gently out of the Reach. A minstrels\u2019 hall or a Keepers\u2019 house might have brought them back.`, 'info', 'victory');
     }
     S.foes = S.foes.filter((o) => o !== f);
   } else {
@@ -1408,7 +1436,7 @@ function unitsDaily(S) {
     const there = step(f, tgt.x + 0.5, tgt.y + 0.5, FOES[f.kind].speed);
     if (!f.warned && seenFoe(S, f)) {
       f.warned = true;
-      note(S, f.kind === 'augers' ? `Augers are in sight, heading for the ${BUILDINGS[tgt.kind].levels[tgt.level].name.toLowerCase()}.` : 'Grey wanderers are in sight, walking toward the keep.', 'warn', 'alarm');
+      note(S, f.kind === 'augers' ? `Augers are in sight, heading for the ${BUILDINGS[tgt.kind].levels[tgt.level].name.toLowerCase()}.` : 'Gray wanderers are in sight, walking toward the keep.', 'warn', 'alarm');
     }
     if (there) f.arrived = true;
   }
@@ -1432,7 +1460,7 @@ function unitsDaily(S) {
       note(S, `Augers struck${tgt ? ` the ${BUILDINGS[tgt.kind].levels[tgt.level].name.toLowerCase()}` : ''} and carried off ${take} grain.`, 'bad', 'raid');
     } else {
       S.mood = Math.max(0, S.mood - 6);
-      note(S, 'The grey wanderers drifted through the Reach and out again. Folk are shaken.', 'bad', 'sad');
+      note(S, 'The gray wanderers drifted through the Reach and out again. Folk are shaken.', 'bad', 'sad');
     }
   }
 }
@@ -1450,7 +1478,7 @@ function threatsWeekly(S) {
     S.wither[y] = Math.max(0.5, Math.min(MAP_W * 0.45, d));
   }
   S.totals.wither += witherDepth(S) - before;
-  if (!S.seen.wither && S.buildings.some((b) => withered(S, b.x, b.y))) { S.seen.wither = true; note(S, 'The Wither has reached the Reach. Crops on grey ground fail. Simonus\u2019s song or the Keepers can push it back.', 'warn', 'wither'); }
+  if (!S.seen.wither && S.buildings.some((b) => withered(S, b.x, b.y))) { S.seen.wither = true; note(S, 'The Wither has reached the Reach. Crops on gray ground fail. Simonus\u2019s song or the Keepers can push it back.', 'warn', 'wither'); }
   // Auger flocks from any eyrie still standing.
   const live = S.eyries.filter((e) => !e.cleared);
   S.raidIn -= 7;
@@ -1468,7 +1496,7 @@ function threatsWeekly(S) {
     if (fox) { note(S, `The Fox: \u201c${n} Augers have left their eyrie. They\u2019re after the ${BUILDINGS[t.kind].levels[t.level].name.toLowerCase()}, about ${eta} days out.\u201d`, 'hero', 'alarm'); S.log[S.log.length - 1].hero = 'fox'; S.foes[S.foes.length - 1].warned = true; }
     S.totals.flocks = (S.totals.flocks || 0) + 1;
   }
-  // The Processed drift in from the east in the grey months, from year one's Ashfall.
+  // The Processed drift in from the east in the gray months, from year one's Ashfall.
   if (m >= 6 && m <= 10 && r() < 0.12 + 0.03 * S.year && !S.foes.some((f) => f.kind === 'processed') && (S.totals.groups || 0) < 2 + S.year) {
     S.totals.groups = (S.totals.groups || 0) + 1;
     const y = Math.floor(r() * MAP_H);
@@ -1486,7 +1514,7 @@ export const TASKS = {
   fox: { text: 'Drive off two flocks of Augers.', goal: 2, count: (S) => S.life.turned, reward: { crowns: 140 }, done: 'Two flocks, two nests\\u2019 worth of shiny things. I took the liberty.' },
   simonus: { text: 'Hold a feast at the keep.', goal: 1, count: (S) => S.life.feasts, reward: { fair: 4 }, done: 'They\\u2019re still singing in the lanes. I\\u2019ll keep them at it a while.' },
   gideon: { text: 'Bring in 150 timber.', goal: 150, count: (S) => S.totals.timber, reward: { grain: 80, crowns: 60 }, done: 'The forest gave plenty this year. So did the hunt.' },
-  gerren: { text: 'Bring six grey wanderers home.', goal: 6, count: (S) => S.life.brought, reward: { heal: 1, crowns: 80 }, done: 'Six names remembered. That is worth more than I can give you, but here is something.' },
+  gerren: { text: 'Bring six gray wanderers home.', goal: 6, count: (S) => S.life.brought, reward: { heal: 1, crowns: 80 }, done: 'Six names remembered. That is worth more than I can give you, but here is something.' },
 };
 function offerTasks(S) {
   for (const h of HERO_ORDER) {
@@ -1522,7 +1550,7 @@ function checkTasks(S) {
     S.log[S.log.length - 1].hero = h;
   }
 }
-// The falling star: once in a campaign, from the second year, on a grey-season night. It lands on open ground,
+// The falling star: once in a campaign, from the second year, on a gray-season night. It lands on open ground,
 // and a band that reaches the crater brings back star-iron for one set of blades.
 export const STAR = { from: 2, chance: 0.08 };
 function starWatch(S) {
@@ -1543,7 +1571,7 @@ function starReached(S, b) {
   S.star.taken = true; S.starIron = 1;
   note(S, `${b.name} brought back a lump of star-iron, still warm. A smithy row can forge it into blades for one band.`, 'good', 'eyrie');
 }
-// The harvest fair, on the first Restday of Greymarch: folk show their trades, the best of each is honoured and
+// The harvest fair, on the first Restday of Graymarch: folk show their trades, the best of each is honored and
 // learns from it, everyone works a little beside the best, and the Reach is gladder for a month.
 function harvestFair(S) {
   if (S.fairYear === S.year || monthOf(S) !== 7 || S.people < 15) return;

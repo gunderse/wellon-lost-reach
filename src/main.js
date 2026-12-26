@@ -166,9 +166,10 @@ function trees(tx, ty) {
     const s = 10 + hash(tx, ty, i + 7) * 6;
     out.push({ x: fx, foot: fy, fn: (c, m) => {
       if (S && G.withered(S, tx, ty) && pieceW(c, hash(tx, ty, i + 9) < 0.6 ? 'lr-deadpine' : 'lr-deadtree', fx, fy + s * 0.2, s * 1.9, m)) return;
+      if (hash(tx, ty, i + 13) < 0.2 && pieceW(c, 'lr-oak-' + ['spring', 'summer', 'autumn', 'winter'][Math.floor(m / 3)], fx, fy + s * 0.2, s * 2.7, m)) return;
       if ((m === 9 || m === 10) && pieceW(c, 'lr-snowpine', fx, fy + s * 0.25, s * 2.0)) return;
       if (S && G.withered(S, tx, ty)) {
-        // a dead grey tree in the Wither
+        // a dead gray tree in the Wither
         c.strokeStyle = '#6d6a64'; c.lineWidth = 1.6;
         c.beginPath(); c.moveTo(fx, fy); c.lineTo(fx, fy - s * 1.7); c.moveTo(fx, fy - s * 0.9); c.lineTo(fx - s * 0.45, fy - s * 1.4); c.moveTo(fx, fy - s * 1.2); c.lineTo(fx + s * 0.4, fy - s * 1.7); c.stroke();
         return;
@@ -325,6 +326,20 @@ function drawGranary(c, px, py, level, m) {
   if (level >= 1) { c.fillStyle = '#b3a58c'; c.fillRect(px + 3, base - 12, 7, 12); roof(c, px + 3, base - 18, 7, 6, '#a57d3f', snowy); }
   if (level >= 2) { c.fillStyle = '#b3a58c'; c.fillRect(px + T - 10, base - 12, 7, 12); roof(c, px + T - 10, base - 18, 7, 6, '#a57d3f', snowy); }
 }
+// A pasture until Eric's painted one comes: a rail fence with the flock inside, sheep first, then cows.
+function drawPasture(c, px, py, level, m) {
+  const T = TILE, snowy = m === 9 || m === 10;
+  c.fillStyle = snowy ? 'rgba(235,238,240,.55)' : 'rgba(96,130,58,.55)';
+  c.beginPath(); c.moveTo(px + 4, py + T * 0.5); c.lineTo(px + T - 4, py + T * 0.5); c.lineTo(px + T, py + T - 3); c.lineTo(px, py + T - 3); c.closePath(); c.fill();
+  const rail = (y0, y1) => { c.beginPath(); c.moveTo(px + 4, y0); c.lineTo(px + T - 4, y0); c.moveTo(px + 1, y1); c.lineTo(px + T - 1, y1); c.stroke(); };
+  c.strokeStyle = '#6b4a2c'; c.lineWidth = 1.4; rail(py + T * 0.5 - 4, py + T * 0.5);
+  const herd = [['fg-sheep', 0.32, 0.8, 0.36], ['fg-sheep', 0.66, 0.72, 0.32], ['fg-cows', 0.5, 0.9, 0.44]].slice(0, 2 + (level > 0 ? 1 : 0));
+  if (level === 2) herd[1] = ['fg-cows', 0.7, 0.74, 0.4];
+  for (const [n, fx, fy, w] of herd) if (!pieceW(c, n, px + T * fx, py + T * fy, T * w, m, fx > 0.5)) { c.fillStyle = '#eee8dc'; c.beginPath(); c.ellipse(px + T * fx, py + T * fy - 4, 5, 3.4, 0, 0, Math.PI * 2); c.fill(); }
+  c.lineWidth = 2; rail(py + T - 9, py + T - 4);
+  c.fillStyle = '#4e351f'; for (let i = 0; i <= 4; i++) { const x = px + 1 + i * (T - 2) / 4; c.fillRect(x - 1.2, py + T - 12, 2.4, 10); }
+  if (level > 0) { c.fillStyle = '#8a6a3e'; c.fillRect(px + T - 16, py + T * 0.5 - 12, 12, 9); c.fillStyle = '#5c3b22'; c.beginPath(); c.moveTo(px + T - 18, py + T * 0.5 - 11); c.lineTo(px + T - 10, py + T * 0.5 - 18); c.lineTo(px + T - 2, py + T * 0.5 - 11); c.closePath(); c.fill(); }
+}
 function drawWoodcut(c, px, py, level, m) {
   const snowy = m === 9 || m === 10;
   const T = TILE;
@@ -432,6 +447,7 @@ function drawBuilding(c, kind, level, px, py, m) {
   if (kind === 'cottage') return drawCottage(c, px, py, level, m);
   if (kind === 'granary') return drawGranary(c, px, py, level, m);
   if (kind === 'woodcut') return drawWoodcut(c, px, py, level, m);
+  if (kind === 'pasture') return drawPasture(c, px, py, level, m);
   if (kind === 'quarry') return drawQuarry(c, px, py, level, m);
   if (kind === 'counting') return drawCounting(c, px, py, level, m);
   if (kind === 'market') return drawMarket(c, px, py, level, m);
@@ -564,7 +580,7 @@ function pips(c, b) {
   }
 }
 
-// Ground colours for the perspective view.
+// Ground colors for the perspective view.
 function groundCol(kind, tx, ty, m) {
   const j = (hash(tx, ty) - 0.5) * 0.06;
   const snow = m === 9 || m === 10;
@@ -577,7 +593,7 @@ function groundCol(kind, tx, ty, m) {
   return shade(GRASS[m], j);
 }
 // Painted ground, laid over the perspective tiles as a pattern fixed to the land, with the season, the dark
-// outside the Reach and the far haze laid over it as one wash of colour.
+// outside the Reach and the far haze laid over it as one wash of color.
 const TEXW = TILE * 2.6;
 // Each ground painting is washed once a month with its season (and darker outside the Reach), then laid as a pattern.
 const GTEX = new Map();
@@ -613,7 +629,7 @@ function gtex(n, m, dark, out) {
   GTEX.set(key, g);
   return g;
 }
-// On the Grey Shore the open sea lies along the south; everything else that is water is river.
+// On the Gray Shore the open sea lies along the south; everything else that is water is river.
 const isSea = (tx, ty) => S.map === 'shore' && (ty >= G.MAP_H || ty >= G.MAP_H - 6 && G.tileAt(S, tx, ty) === 'water' && (ty >= G.MAP_H - 3 || G.tileAt(S, tx, ty + 1) === 'water' && G.tileAt(S, tx, ty + 2) === 'water'));
 const isSand = (tx, ty) => S.map === 'shore' && G.tileAt(S, tx, ty) === 'grass' && (isSea(tx, ty + 1) || (isSea(tx, ty + 2) && hash(tx, ty, 34) < 0.5));
 function groundTex(kind, tx, ty, m, inside) {
@@ -783,9 +799,10 @@ function bandXY(b) {
   return [x, y];
 }
 // Townsfolk going about the Reach: from home to their work in the morning, at work through the day, home at dusk.
-// Only the nearest few dozen are drawn. Each can be tapped. Their colours stand for their trade.
+// Only the nearest few dozen are drawn. Each can be tapped. Their colors stand for their trade.
 const TRADE_COL = { farm: '#b08a3c', wood: '#5d7a35', stone: '#8a8780', mine: '#5a5550', hunt: '#4a6b3a', sea: '#3d6a8a', scout: '#3b3b48', smith: '#6b3a2a', mend: '#8a96a0', hand: '#9a6b4a', idle: '#a89a80' };
 const WALK = new Map();
+let heldWalk = null; // the person whose card is open stands still
 function folkSpots() {
   const homes = S.buildings.filter((b) => b.work <= 0 && (b.kind === 'cottage' || b.kind === 'keep'));
   const at = (p) => {
@@ -798,17 +815,20 @@ function folkSpots() {
   };
   const out = [];
   if (!homes.length) return out;
-  const t0 = S.dayFrac || 0;
+  // one walk from home to work and back takes three days: about 18 seconds at 1x, so folk can be tapped
+  const t0 = ((S.day + (S.dayFrac || 0)) / 3) % 1;
   for (const p of S.folk || []) {
     if (p.band) continue;
     const h = homes[(p.id * 13) % homes.length], hn = G.sizeOf(h.kind);
     const home = [h.x + hn * (0.25 + 0.5 * ((p.id * 0.37) % 1)), h.y + hn + 0.15];
     const work = at(p) || [home[0] + 0.6 * Math.cos(p.id), home[1] + 0.3 + 0.2 * Math.sin(p.id)];
-    const t = (t0 + p.seed * 0.12) % 1;
+    const held = popUnit && popUnit.type === 'folk' && popUnit.id === p.id && heldWalk && heldWalk.id === p.id;
+    const t = held ? heldWalk.t : (t0 + p.seed * 0.37) % 1;
+    if (popUnit && popUnit.type === 'folk' && popUnit.id === p.id && !held) heldWalk = { id: p.id, t };
     let x, y, dx = 0;
     if (t < 0.15) { [x, y] = home; }
     else if (t < 0.32) { const k = (t - 0.15) / 0.17; x = home[0] + (work[0] - home[0]) * k; y = home[1] + (work[1] - home[1]) * k; dx = work[0] - home[0]; }
-    else if (t < 0.72) { const w = Math.sin(t * 40 + p.id) * 0.18; x = work[0] + w; y = work[1]; dx = Math.cos(t * 40 + p.id); }
+    else if (t < 0.72) { const w = Math.sin(t * 9 + p.id) * 0.18; x = work[0] + w; y = work[1]; dx = Math.cos(t * 9 + p.id); }
     else if (t < 0.89) { const k = (t - 0.72) / 0.17; x = work[0] + (home[0] - work[0]) * k; y = work[1] + (home[1] - work[1]) * k; dx = home[0] - work[0]; }
     else { [x, y] = home; }
     out.push({ p, x: x * TILE, y: y * TILE, dx });
@@ -849,7 +869,7 @@ function drawWalker(c, w) {
   const { p, x, y } = w;
   const sel = popUnit && popUnit.type === 'folk' && popUnit.id === p.id;
   const s = faceOf('p' + p.id, w.dx);
-  const bob = Math.abs(Math.sin((S.dayFrac || 0) * 60 + p.id)) * (w.dx ? 0.7 : 0);
+  const bob = Math.abs(Math.sin(performance.now() / 160 + p.id)) * (w.dx ? 0.7 : 0);
   shadow(c, x, y, 3.2, 1.1);
   if (sel) { c.strokeStyle = '#f0c35c'; c.lineWidth = 1.4; c.beginPath(); c.ellipse(x, y, 5, 2, 0, 0, Math.PI * 2); c.stroke(); }
   const fisher = p.trade === 'sea' && S.buildings.some((o) => o.kind === 'fishery') && (!S.buildings.some((o) => o.kind === 'dock') || p.id % 2);
@@ -903,8 +923,8 @@ function drawEyrie(c, px, py, e, now) {
   if (e.cleared) { c.fillStyle = 'rgba(245,236,214,.9)'; c.font = '700 9px Nunito, sans-serif'; c.textAlign = 'center'; c.fillText('broken', cx, by + 9); return; }
   for (let i = 0; i < 3; i++) { const a = now * 1.6 + i * 2.1; bird(c, cx + Math.cos(a) * 14, by - 50 + Math.sin(a * 1.3) * 4, 5, now * 8 + i); }
 }
-// An old hold: grey walls from before the Reach was lost, with stone golems at the gate.
-// Until its painted piece comes, the keep is drawn grey and broken, with Defend the Realm's golem.
+// An old hold: gray walls from before the Reach was lost, with stone golems at the gate.
+// Until its painted piece comes, the keep is drawn gray and broken, with Defend the Realm's golem.
 const HOLDGREY = {};
 function greyed(n, broken) {
   const key = n + (broken ? 1 : 0);
@@ -963,7 +983,7 @@ function drawBurnt(c, b, m) {
   else drawBuilding(c, b.kind, b.level, b.x * TILE, b.y * TILE, m);
   c.save(); c.globalAlpha = 0.45; pieceW(c, 'fx-smoke', cx + 4, by - TILE * 0.5, TILE * 0.45); c.restore();
 }
-// Gulls over the sea on the Grey Shore, morning mist in autumn, and arrows from a watchtower that just loosed.
+// Gulls over the sea on the Gray Shore, morning mist in autumn, and arrows from a watchtower that just loosed.
 const ARROWS = [];
 function skyProps(list, m) {
   const t = performance.now() / 1000;
@@ -985,7 +1005,7 @@ function skyProps(list, m) {
     list.push({ x: ax, foot: ay, fn: (c) => pieceW(c, 'fx-arrows', ax, ay - TILE * (0.9 - 0.5 * k), TILE * 0.36, null, A.x1 < A.x0) });
   }
 }
-// An old watchtower: grey and broken until repaired, then whole in colour with its beacon lit beside it.
+// An old watchtower: gray and broken until repaired, then whole in color with its beacon lit beside it.
 function drawTower(c, px, py, t, now) {
   const cx = px + TILE / 2, by = py + TILE - 4;
   const alarm = t.fixed && S.foes.some((f) => f.kind === 'augers' && G.seenFoe(S, f) && Math.hypot(f.x - t.x, f.y - t.y) <= G.TOWER.see);
@@ -1113,7 +1133,18 @@ function bandGhost(c, wx, wy, b, col) {
 }
 function propsFor(kind, tx, ty, list) {
   const px = tx * TILE, py = ty * TILE;
-  if (kind === 'forest') { list.push(...trees(tx, ty)); return; }
+  if (kind === 'forest') {
+    list.push(...trees(tx, ty));
+    // now and then a deer at the forest's edge
+    if (hash(tx, ty, 60) < 0.03 && !G.withered(S, tx, ty) && art('fg-deer')) { const cx = px + TILE * 0.5, cy = py + TILE * 0.92; list.push({ x: cx, foot: cy, fn: (c, m) => pieceW(c, 'fg-deer', cx, cy, TILE * 0.42, m, hash(tx, ty, 61) < 0.5) }); }
+    return;
+  }
+  // small touches on open grass: spring flowers, autumn leaves, puddles on a rainy day
+  if (kind === 'grass' && !G.buildingAt(S, tx, ty) && !G.withered(S, tx, ty)) {
+    const mm0 = month(), h = hash(tx, ty, 62), cx = px + TILE * (0.25 + hash(tx, ty, 63) * 0.5), cy = py + TILE * (0.45 + hash(tx, ty, 64) * 0.4);
+    const n = mm0 <= 2 && h < 0.09 ? 'fx-flowers' : mm0 >= 6 && mm0 <= 8 && h < 0.06 ? 'fx-leaves' : G.weatherOf(S) === 'rain' && h > 0.95 ? 'fx-puddle' : null;
+    if (n && art(n)) list.push({ x: cx, foot: cy, fn: (c, m) => pieceW(c, n, cx, cy, TILE * (n === 'fx-puddle' ? 0.5 : 0.36), m, hash(tx, ty, 65) < 0.5) });
+  }
   if (kind === 'grass' && G.tileAt(S, tx + 1, ty) === 'ford' && art('lr-signpost')) { const cx = px + TILE * 0.55, cy = py + TILE * 0.7; list.push({ x: cx, foot: cy, fn: (c, m) => pieceW(c, 'lr-signpost', cx, cy, TILE * 0.36, m) }); return; }
   if (kind === 'ford' && G.bridgeBuilt(S) && art('lr-bridge')) {
     if (G.tileAt(S, tx - 1, ty) === 'ford') return;
@@ -1122,7 +1153,7 @@ function propsFor(kind, tx, ty, list) {
   }
   if (kind === 'ford' && art('lr-ford')) { const cx = px + TILE / 2, cy = py + TILE * 0.78; list.push({ x: cx, foot: cy, fn: (c, m) => pieceW(c, 'lr-ford', cx, cy, TILE * 0.95, m, hash(tx, ty, 42) < 0.5) }); return; }
   if (kind === 'grass' && S.map === 'shore' && isSand(tx, ty) && hash(tx, ty, 43) < 0.1 && !G.buildingAt(S, tx, ty) && art('lr-fishhut')) { const cx = px + TILE / 2, cy = py + TILE * 0.85; list.push({ x: cx, foot: cy, fn: (c, m) => pieceW(c, 'lr-fishhut', cx, cy, TILE * 0.8, m, hash(tx, ty, 44) < 0.5) }); return; }
-  // On the Grey Shore: surf on the rocks at the water's edge, a boat out on the sea, dunes along the beach.
+  // On the Gray Shore: surf on the rocks at the water's edge, a boat out on the sea, dunes along the beach.
   if (S.map === 'shore' && ty >= G.MAP_H - 6) {
     const land = (x, y) => { const t = G.tileAt(S, x, y); return t && t !== 'water'; };
     const edge = land(tx - 1, ty) || land(tx + 1, ty) || land(tx, ty - 1);
@@ -1274,9 +1305,16 @@ function draw() {
       if (m >= 3 && m <= 6 && b.work <= 0) props.push({ x: (b.x + 0.5) * TILE, foot: (b.y + 1) * TILE - 2, fn: (c) => fieldFringe(c, b, m) });
       if ((m === 6 || m === 7) && b.work <= 0) props.push({ x: (b.x + 0.7) * TILE, foot: (b.y + 0.8) * TILE, fn: () => pieceW(ctx, 'lr-stooks', (b.x + 0.7) * TILE, (b.y + 0.8) * TILE, TILE * 0.45) });
       if (m >= 1 && m <= 7 && b.work <= 0 && hash(b.x, b.y, 50) < 0.35) { const sx = (b.x + 0.8) * TILE, sy = (b.y + 0.4) * TILE; props.push({ x: sx, foot: sy, fn: (c, mm) => pieceW(c, 'lr-scarecrow', sx, sy, TILE * 0.3, mm, hash(b.x, b.y, 51) < 0.5) }); }
+      if (m >= 1 && m <= 8 && b.work <= 0) { const h = hash(b.x, b.y, 52), an = h < 0.25 ? 'fg-sheep' : h < 0.42 ? 'fg-cows' : null; if (an) { const ax = (b.x + 0.22) * TILE, ay = (b.y + 0.96) * TILE; props.push({ x: ax, foot: ay, fn: (c, mm) => pieceW(c, an, ax, ay, TILE * (an === 'fg-cows' ? 0.46 : 0.4), mm, hash(b.x, b.y, 53) < 0.5) }); } }
       props.push({ x: (b.x + 0.5) * TILE, foot: (b.y + 1) * TILE, fn: (c) => (b.work > 0 ? bar(c, b) : pips(c, b)) }); continue;
     }
     const n = G.sizeOf(b.kind);
+    if (b.kind === 'cottage' && b.work <= 0 && !b.burnt && !b.fire) {
+      const h = hash(b.x, b.y, 54), cold = m >= 7, fx = (b.x + n * 0.92) * TILE, fy = (b.y + n + 0.04) * TILE;
+      const tch = h < 0.3 ? 'fg-chickens' : h < 0.45 ? 'fg-dog' : h < 0.75 ? (cold ? 'lr-woodpile' : 'lr-washing') : null;
+      if (tch) props.push({ x: fx, foot: fy, fn: (c, mm) => pieceW(c, tch, fx, fy, TILE * (tch === 'lr-washing' ? 0.55 : tch === 'lr-woodpile' ? 0.42 : 0.32), mm, hash(b.x, b.y, 55) < 0.5) });
+    }
+    if (b.fire > 0) for (const side of [-1, 1]) { const bx = (b.x + n / 2 + side * 0.62) * TILE, by = (b.y + n + 0.12) * TILE; props.push({ x: bx, foot: by, fn: (c, mm) => pieceW(c, 'fg-bucket', bx, by - Math.abs(Math.sin(performance.now() / 260 + side)) * 2, TILE * 0.3, mm, side > 0) }); }
     if (b.kind === 'granary' && b.work <= 0 && m >= 5 && m <= 7) { const hx = (b.x + n + 0.1) * TILE, hy = (b.y + n - 0.05) * TILE; props.push({ x: hx, foot: hy, fn: (c, mm) => pieceW(c, 'lr-haycart', hx, hy, TILE * 0.55, mm) }); }
     props.push({ x: (b.x + n / 2) * TILE, foot: (b.y + n) * TILE, fn: (c, mm) => {
       if (b.work > 0) drawSite(c, b, mm);
@@ -1288,6 +1326,7 @@ function draw() {
   if (S.feastWeeks > 0) { const fx = (k.x + 1.9) * TILE, fy = (k.y + 2.35) * TILE; props.push({ x: fx, foot: fy, fn: (c, mm) => pieceW(c, 'lr-feast', fx, fy, TILE * 0.95, mm) }); }
   if (S.pedlarYear === S.year && G.monthOf(S) === 1) { const fx = (k.x + 3.2) * TILE, fy = (k.y + 1.6) * TILE; props.push({ x: fx, foot: fy, fn: (c, mm) => pieceW(c, 'lr-pedlar', fx, fy, TILE * 1.1, mm) }); }
   if (S.bands.some((b) => b.train <= 0 && !b.goal && b.tx == null && Math.hypot(b.x - k.x - 1, b.y - k.y - 2.2) < 1.5)) { const fx = (k.x - 0.25) * TILE, fy = (k.y + 2.55) * TILE; props.push({ x: fx, foot: fy, fn: (c, mm) => pieceW(c, 'lr-campfire', fx, fy, TILE * 0.42, mm) }); }
+  if ((m === 9 || m === 10) && S.people >= 8) { const sx = (k.x + 2.7) * TILE, sy = (k.y + 2.9) * TILE; if (!G.buildingAt(S, k.x + 2, k.y + 2)) props.push({ x: sx, foot: sy, fn: (c, mm) => pieceW(c, 'lr-snowman', sx, sy, TILE * 0.3, mm) }); }
   skyProps(props, m);
   if (S.fairWeeks > 0) { const fx = (k.x - 0.6) * TILE, fy = (k.y + 2.6) * TILE; props.push({ x: fx, foot: fy, fn: (c, mm) => pieceW(c, 'lr-fair', fx, fy, TILE * 1.25, mm) }); }
   unitProps(props);
@@ -1339,7 +1378,7 @@ for (const n of ['hs-pine', 'hs-pine2', 'fx-pebbles', 'fx-tuft', 'fg-militia', '
   'lr-mine', 'lr-mine2', 'lr-mine3', 'lr-fair', 'ic-ore', 'ic-stariron', 'ic-deed', 'ic-papers', 'ic-master', 'ic-starblade',
   ...['horn', 'plough', 'level', 'charter', 'lamp', 'bell'].map((k) => 'ic-relic-' + k),
   'lr-pedlar', 'pt-pedlar', 'lr-map-vale', 'lr-map-ridge', 'lr-map-shore', 'ic-seed', 'ic-tonic', 'lr-eyrie-sea', 'lr-boat', 'lr-surf', 'lr-dune', 'lr-crag', 'ic-map', 'lr-tower', 'lr-purse', 'lr-beacon',
-  'lr-tower2', 'lr-tower3', 'lr-fd-snow', 'lr-gr-sea', 'lr-gr-river', 'lr-gr-sand', 'lr-ford', 'fg-archer', 'fx-gulls', 'lr-fishhut', 'lr-campfire', 'fx-mist', 'lr-gr-snow', 'fx-arrows', 'lr-haycart', 'lr-scarecrow',
+  'lr-tower2', 'lr-tower3', 'lr-fd-snow', 'lr-gr-sea', 'lr-gr-river', 'lr-gr-sand', 'lr-ford', 'fg-archer', 'fx-gulls', 'lr-fishhut', 'lr-campfire', 'fx-mist', 'lr-gr-snow', 'fx-arrows', 'lr-haycart', 'lr-scarecrow', 'lr-oak-spring', 'lr-oak-summer', 'lr-oak-autumn', 'lr-oak-winter', 'fg-deer', 'fg-sheep', 'fg-cows', 'fg-chickens', 'fg-dog', 'fg-bucket', 'fx-flowers', 'fx-leaves', 'fx-puddle', 'lr-snowman', 'lr-woodpile', 'lr-washing',
   'lr-smokehouse', 'lr-wharf', 'fg-t-fish', 'ic-fish', 'lr-well', 'fx-flames', 'fx-smoke', 'lr-burnt', 'lr-gr-flood', 'lr-gr-autumn', 'lr-gr-ice', 'fx-rain', 'fx-snowfall', 'lr-gr-path', 'lr-bridge', 'lr-signpost']) { const im = new Image(); im.src = `art/${n}.webp`; im.onload = artLoaded; ART[n] = im; }
 // once every painted piece is in, the side panel's icons are drawn again with them
 let artLeft = 0, rosterTimer = 0;
@@ -1383,7 +1422,7 @@ const BART = {
   fishery: ['lr-fishhut', 'lr-smokehouse', 'lr-wharf'],
   well: ['lr-well'],
 };
-// stand-ins until the painted mine comes: the quarry's pieces, greyed
+// stand-ins until the painted mine comes: the quarry's pieces, grayed
 const MINE_STANDIN = ['lr-quarry', 'lr-quarry2', 'lr-quarry3'];
 const STAND_IN = {};
 function paintedBuilding(c, kind, level, px, py, m) {
@@ -1656,15 +1695,15 @@ function renderPop() {
 function whatItDoes(kind, L) {
   return kind === 'field' ? `${L.grain} grain a week at harvest` : kind === 'cottage' ? `${L.beds} beds` : kind === 'granary' ? `Holds ${L.store} grain`
     : kind === 'woodcut' ? `${L.timber} timber a week` : kind === 'quarry' ? `${L.stone} stone a week` : kind === 'counting' ? `Holds ${fmt(L.chest)} crowns more`
-    : kind === 'market' ? `Tithe up by ${Math.round(L.trade * 100)} in 100` : kind === 'mine' ? `${L.ore} ore a week` : kind === 'fishery' ? `${L.fish} fish a week`
+    : kind === 'market' ? `Tithe up by ${Math.round(L.trade * 100)} in 100` : kind === 'mine' ? `${L.ore} ore a week` : kind === 'fishery' ? `${L.fish} fish a week` : kind === 'pasture' ? `${L.milk} milk, ${L.wool} wool a week`
     : kind === 'forge' ? `Tools: ${Math.round(L.tools * 100)} in 100 more from fields, woodcutters and quarries` : kind === 'dock' ? `${L.sea} crowns a week from trade`
     : kind === 'roofs' ? `The Reach reaches ${L.watch} further` : kind === 'hall' ? `Folk gladder by ${L.song}; settlers come faster`
     : kind === 'lodge' ? `Timber up by ${Math.round(L.woods * 100)} in 100, ${L.hunt} grain of game a week, bands stronger in forest`
-    : kind === 'keepers' ? `Bands heal faster, grey wanderers brought back, the Wither held off` : '';
+    : kind === 'keepers' ? `Bands heal faster, gray wanderers brought back, the Wither held off` : '';
 }
 function shortWhat(kind, L) {
   return kind === 'field' ? `Harvest: ${L.grain} a week` : kind === 'cottage' ? `${L.beds} beds` : kind === 'granary' ? `Holds ${L.store}`
-    : kind === 'woodcut' ? `${L.timber} timber a week` : kind === 'quarry' ? `${L.stone} stone a week` : kind === 'mine' ? `${L.ore} ore a week` : kind === 'fishery' ? `${L.fish} fish a week` : kind === 'counting' ? `Holds ${L.chest} more`
+    : kind === 'woodcut' ? `${L.timber} timber a week` : kind === 'quarry' ? `${L.stone} stone a week` : kind === 'mine' ? `${L.ore} ore a week` : kind === 'fishery' ? `${L.fish} fish a week` : kind === 'pasture' ? `${L.milk} milk, ${L.wool} wool a week` : kind === 'counting' ? `Holds ${L.chest} more`
     : kind === 'market' ? 'More tithe' : G.BUILDINGS[kind].quarter ? `${G.HEROES[G.BUILDINGS[kind].hero].name} settles here` : '';
 }
 let buildTab = 'b';
@@ -1683,7 +1722,8 @@ function buildPop(x, y) {
     const why = G.whyNot(S, kind, x, y);
     const afford = G.canAfford(S, L.cost);
     const o = el('button', 'opt');
-    o.append(quarters ? heroImg(def.hero) : iconFor(kind), el('span', 'on', def.name), costLine(L.cost, true));
+    o.append(quarters ? heroImg(def.hero) : iconFor(kind), el('span', 'on', quarters ? def.name : TILE_NAME[kind] || def.name), costLine(L.cost, true));
+    o.title = def.name;
     let note = why;
     if (!note && !afford) {
       const nc = L.cost.crowns - S.crowns, nt = L.cost.timber - S.timber;
@@ -1941,7 +1981,7 @@ function towerPop(t) {
   st2.append(stat('Sees flocks', `${G.TOWER.see} tiles off`), stat(t.fixed ? 'Augers shot' : 'Its state', t.fixed ? String(t.shot || 0) : 'In ruins'));
   const body = el('div', 'body');
   const why = G.towerWhyNot(S, t);
-  const p = el('p', 'cmp', t.fixed ? 'The watch shoots Augers that pass close, but never the grey wanderers. Folk sleep easier for it.'
+  const p = el('p', 'cmp', t.fixed ? 'The watch shoots Augers that pass close, but never the gray wanderers. Folk sleep easier for it.'
     : why && why.startsWith('Outside') ? 'Grow the Reach out to it, then repair it to keep a watch here.' : 'Repair it to keep a watch. It sees flocks coming, shoots Augers that pass close, and gladdens folk.');
   body.append(st2, p);
   const acts = el('div', 'acts');
@@ -2024,7 +2064,7 @@ function pickUnit(sx, sy) {
   for (const e of S.eyries) test('eyrie', e.id, (e.x + 0.5) * TILE, (e.y + 1) * TILE - 4, 30);
   for (const h of S.holds || []) test('hold', h.id, (h.x + 0.5) * TILE, (h.y + 1) * TILE - 4, 30);
   for (const t of S.towers || []) test('tower', t.id, (t.x + 0.5) * TILE, (t.y + 1) * TILE - 4, 28);
-  for (const [id, [wx, wy]] of WALK) test('folk', id, wx, wy, 9);
+  for (const [id, [wx, wy]] of WALK) test('folk', id, wx, wy, 14);
   if (S.star) test('star', S.star.id, (S.star.x + 0.5) * TILE, (S.star.y + 1) * TILE - 4, 26);
   return best;
 }
@@ -2142,7 +2182,7 @@ mini.addEventListener('pointerdown', (e) => { miniDrag = true; mini.setPointerCa
 mini.addEventListener('pointermove', (e) => { if (!miniDrag) return; [cam.x, cam.y] = toMini(e); clampCam(); dirty = true; placePop(); });
 mini.addEventListener('pointerup', () => { miniDrag = false; });
 
-// The hourglass: the sand runs down through the year, in the colour of the season.
+// The hourglass: the sand runs down through the year, in the color of the season.
 const SAND = { spring: '#c9d48a', summer: '#e6c25a', autumn: '#c98a44', winter: '#e8eef0' };
 function drawGlass(cn) {
   if (!cn || !S) return;
@@ -2370,12 +2410,12 @@ function showMenu() {
 function showHelp() {
   const L = el('div', 'helpl');
   const item = (h, t) => { const d = el('div'); d.append(el('b', null, h), el('span', null, t)); L.append(d); };
-  item('Build', 'Tap open grass inside the dashed line. Woodcutters need forest beside them, quarries rock. Wells guard against summer fires.');
+  item('Build', 'Tap open grass inside the dashed line. Woodcutters need forest beside them, quarries rock. Wells guard against summer fires, and pastures give milk and wool.');
   item('Grain', 'Early crops come in late spring, the full harvest each Restday of Reaping and Ashfall. What the granaries cannot hold rots.');
   item('Settlers', 'They come when there are beds, grain to last to next Longlight, and goodwill. Nobody travels in deep winter.');
   item('Quarters', `With 20 folk, choose Quarters in the build menu. Six heroes want to settle, but the Reach has room for ${G.QUARTER_MAX}.`);
   item('Bands', 'Muster at the keep from a trade, then tap a foe to send bands. Repair old watchtowers to see flocks early.');
-  item('Folk', 'Tap anyone walking in the Reach to set their trade or have them practise. Skilled folk bring in more and fight better.');
+  item('Folk', 'Tap anyone walking in the Reach to set their trade or have them practice. Skilled folk bring in more and fight better.');
   item('Looking', 'Drag to look around; pinch or use the wheel to zoom. The button at the top left switches to a flat grid.');
   showCard([el('h2', null, 'How the Reach works'), rule(), L, el('div', 'cbtns', null)], true, 'wide');
   card.querySelector('.cbtns').append(btn('big', 'Back to the Reach', hideCard));
@@ -2476,7 +2516,7 @@ function showScene(sc) {
     for (const w of sc.winners.slice(0, 6)) L.append(el('span', null, `Best ${G.TRADES[w.trade].name.toLowerCase()}`), el('b', null, w.name));
     if (!sc.winners.length) L.append(el('span', null, 'Games on the green'), el('b', null, 'Everyone'));
     Snd.play('feast');
-    showCard([el('div', 'kick', `Year ${sc.year}, Greymarch`), el('h2', null, 'The harvest fair'), artImg('lr-fair', 'hbig wide'), L, rule(), el('p', 'tiny', 'Each winner learned from showing their trade, and everyone else from watching. Folk are gladder for a month.'), b]);
+    showCard([el('div', 'kick', `Year ${sc.year}, Graymarch`), el('h2', null, 'The harvest fair'), artImg('lr-fair', 'hbig wide'), L, rule(), el('p', 'tiny', 'Each winner learned from showing their trade, and everyone else from watching. Folk are gladder for a month.'), b]);
   } else {
     b.append(btn('big', 'Carry on', next));
     scene('triumph', `ouldeon-won-${sc.road}`);
@@ -2694,6 +2734,7 @@ const GUIDE = [
   { id: 'quarry', text: 'Build a quarry beside rock. Upgrades need stone.', done: () => has('quarry'), show: () => showSpot('quarry') },
   { id: 'upgrade', text: 'Upgrade a building: tap it and choose Upgrade. A house holds more folk than a cottage.', done: () => S.buildings.some((b) => b.kind !== 'keep' && b.level > 0), show: () => showUpgrade() },
   { id: 'market', text: 'Build a market. It brings in more tithe and keeps folk content.', done: () => has('market'), show: () => showSpot('market') },
+  { id: 'folk', text: 'Tap one of the folk walking about. You can see what they do and set their trade, or have them practice to get better.', done: () => !!guideState().folk, show: () => { const p = (S.folk || []).find((o) => !o.band); if (p) openUnit('folk', p.id); } },
   { id: 'tree', text: 'Grow to 20 folk. The building tree shows what each hero\u2019s quarter needs.', done: () => S.people >= 20, show: () => showTree('q') },
   { id: 'quarter', text: 'Build a quarter: tap open grass, then the Quarters tab. A hero comes to live there.', done: () => G.QUARTER_ORDER.some(has), show: () => showSpot(G.QUARTER_ORDER.find((k) => !G.quarterNeeds(S, k)) || 'forge', true) },
   { id: 'muster', battle: true, text: 'Be ready for raiders: tap the keep, choose Muster, then pick who to muster. Each trade brings its own skills.', done: () => S.bands.length > 0 || S.life.turned > 0, show: () => { const k = G.keepOf(S); openPop(k.x, k.y); } },
@@ -2710,6 +2751,39 @@ function guideNow() {
   if (seenFoes().length && !g.done.muster) return GUIDE.find((st) => st.id === 'muster');
   return GUIDE.find((st) => !g.done[st.id] && (!st.battle || battleTime())) || null;
 }
+
+// ---------- tips ----------
+// Short tips for things a new lord may not know yet. Each shows once per Reach, when its moment comes:
+// urgent ones (hunger, fire) come ahead of the guide's next step, the rest wait until no step shows.
+// The tips' words are drafts.
+const notKeep = (b) => b.kind !== 'keep';
+const TIPS = [
+  { id: 'fire', urgent: true, when: () => S.buildings.some((b) => b.fire > 0), text: () => 'A building is on fire. Tap it and send a bucket line before it burns down. A well nearby puts fires out by itself.', show: () => { const b = S.buildings.find((o) => o.fire > 0); if (b) openPop(b.x, b.y); } },
+  { id: 'hungry', urgent: true, when: () => S.people >= 8 && G.weeksOfFood(S) < 5 && !G.HARVEST_MONTHS.includes(G.monthOf(S)), text: () => { const w = Math.max(1, G.weeksOfFood(S)); return `Grain runs out in about ${w === 1 ? 'a week' : w + ' weeks'}. More fields, a fisher\u2019s hut by water or grain from the pedlar keep folk fed.`; }, show: () => showSpot('field') },
+  { id: 'beds', when: () => S.people >= G.beds(S) && S.people >= 10, text: () => 'Every bed is taken, so no more settlers come. Build another cottage, or upgrade one to a house.', show: () => showSpot('cottage') },
+  { id: 'full', when: () => S.grain >= G.store(S) * 0.9 && G.store(S) > 0, text: () => 'Your granaries are nearly full, and grain past the top is lost. Build another granary or upgrade one.', show: () => showSpot('granary') },
+  { id: 'idle', when: () => G.idle(S) >= 4, text: () => `${G.idle(S)} folk have no work. A new workplace puts them to use, or tap one of them and have them practice a trade.`, show: () => showSpot(has('woodcut') ? 'quarry' : 'woodcut') },
+  { id: 'mood', when: () => S.mood < 40, text: () => 'Folk are unhappy, and unhappy folk leave. A market, a feast from the keep or a repaired watchtower cheers them.', show: () => { const k = G.keepOf(S); openPop(k.x, k.y); } },
+  { id: 'worn', when: () => S.buildings.some((b) => notKeep(b) && b.work <= 0 && b.cond < 50 && !b.burnt), text: () => 'A building is worn and works at half pace. Keep crowns in the chest so upkeep is paid, and it mends itself.', show: () => { const b = S.buildings.find((o) => notKeep(o) && o.work <= 0 && o.cond < 50); if (b) openPop(b.x, b.y); } },
+  { id: 'tower', when: () => (S.towers || []).some((t) => !t.fixed && !G.towerWhyNot(S, t)), text: () => 'An old watchtower stands inside the Reach. Tap it to repair it: it sees raiders coming and shoots Augers that pass close.', show: () => { const t = S.towers.find((o) => !o.fixed && !G.towerWhyNot(S, o)); if (t) openUnit('tower', t.id); } },
+  { id: 'well', when: () => S.year >= 2 && G.monthOf(S) <= 2 && !has('well'), text: () => 'Fires start in the dry months from Longlight to Goldturn. A well puts out fires near it, so build one among your cottages.', show: () => showSpot('well') },
+  { id: 'speed', when: () => S.day >= 6 && S.year === 1 && speedIx === 0 && S.buildings.length >= 4, text: () => 'Waiting for crops? Tap + to make time run faster, and \u2212 to slow it again.', show: () => glow('faster') },
+];
+function tipNow(urgentOnly) {
+  const g = guideState(); if (!g.tips) g.tips = {};
+  return TIPS.find((t) => !g.tips[t.id] && (!urgentOnly || t.urgent) && t.when()) || null;
+}
+function showTip(t) {
+  const g = guideState(); const c = $('coach');
+  if (guideShown === 'tip:' + t.id && !c.hidden) return;
+  guideShown = 'tip:' + t.id;
+  const done = () => { g.tips[t.id] = 1; save(); c.hidden = true; guideShown = null; guideTick(true); };
+  const x = el('button', 'x'); x.setAttribute('aria-label', 'Close the tip'); x.addEventListener('click', done);
+  const show = el('button', 'show', 'Show me');
+  show.addEventListener('click', () => { Snd.play('tap'); g.tips[t.id] = 1; save(); c.hidden = true; guideShown = null; t.show(); });
+  const txt = el('div', 'gtxt'); txt.append(el('small', null, 'A tip from Ouldeon'), el('span', null, t.text()));
+  c.replaceChildren(x, txt, show); c.hidden = false;
+}
 let guideShown = null;
 function guideTick(quiet) {
   if (!S) return;
@@ -2719,6 +2793,8 @@ function guideTick(quiet) {
   const after = Object.keys(g.done).length;
   if (!quiet && after > before && guideShown) Snd.play('built');
   const c = $('coach');
+  if (!g.off) { const tp = tipNow(!!st); if (tp) { showTip(tp); return; } }
+  if (guideShown && guideShown.startsWith('tip:')) return;
   if (!st) {
     c.hidden = true; guideShown = null;
     if (!g.off && !g.finished && after === GUIDE.length) { g.finished = 1; toast('That\u2019s the whole guide. The Reach is yours to grow.', 'good'); }
@@ -2739,6 +2815,8 @@ function guideTick(quiet) {
 function guideOn() { return !guideState().off; }
 function toggleGuide() { const g = guideState(); g.off = !g.off; guideShown = null; save(); guideTick(true); return !g.off; }
 // "Show me": the nearest good spot for a building, with the build menu open on it.
+// Shorter names for the build tiles, so each fits on one line; the full name shows on the building itself.
+const TILE_NAME = { woodcut: 'Woodcutters', counting: 'Counting', fishery: 'Fishers' };
 function showSpot(kind, quarters) {
   const k = G.keepOf(S); let best = null;
   for (let y = 0; y < G.MAP_H; y++) for (let x = 0; x < G.MAP_W; x++) {
@@ -2761,13 +2839,14 @@ function glow(id) { const b = $(id); if (!b) return; b.classList.add('glow'); se
 // heroes' quarters (and bands) on the other, so neither page scrolls.
 // One of the folk: what they do, how good they are, and the player's orders for them.
 function folkPop(p) {
+  if (S.guide) S.guide.folk = 1;
   const T = G.TRADES[p.trade], lv = T ? G.skillOf(p, p.trade) : 0;
   const band = p.band && S.bands.find((b) => b.id === p.band);
   const best = G.TRADE_ORDER.slice().sort((a, b) => (p.xp[b] || 0) - (p.xp[a] || 0))[0];
   const bl = G.skillOf(p, best);
   const next = T && G.SKILL_XP[lv + 1];
   const st = el('div', 'stats two');
-  st.append(stat(band ? band.name : p.practise ? 'Practising' : T ? T.work : 'No work for now', T ? `${G.SKILL_NAMES[lv]}${next ? `, ${Math.ceil(next - (p.xp[p.trade] || 0))} to go` : ''}` : 'Resting'),
+  st.append(stat(band ? band.name : p.practise ? 'Practicing' : T ? T.work : 'No work for now', T ? `${G.SKILL_NAMES[lv]}${next ? `, ${Math.ceil(next - (p.xp[p.trade] || 0))} to go` : ''}` : 'Resting'),
     stat('Best at', `${G.TRADES[best].name}, ${G.SKILL_NAMES[bl].toLowerCase()}`));
   const body = el('div', 'body');
   body.append(st);
@@ -2785,16 +2864,16 @@ function folkPop(p) {
   else if (T && G.teaches(S, p.trade) && lv < G.MASTER_TEACHES) st.children[1].querySelector('span').textContent = 'A master teaches here';
   body.append(grid);
   const acts = el('div', 'acts');
-  const pr = el('button', 'gb', p.practise ? 'Back to work' : 'Practise');
+  const pr = el('button', 'gb', p.practise ? 'Back to work' : 'Practice');
   pr.disabled = !!band || (!T && !p.practise);
   pr.addEventListener('click', () => { G.setPractise(S, p, !p.practise); Snd.play('tap'); save(); renderPop(); hud(); });
   const fr = el('button', 'bb', p.pin ? 'Let them choose' : 'They choose');
   fr.disabled = !!band || !p.pin;
   fr.addEventListener('click', () => { G.freeTrade(S, p); save(); renderPop(); hud(); });
   acts.append(pr, fr); body.append(acts);
-  showPop('bld folk', [header(p.name, band ? `In ${band.name.replace(/^The /, 'the ')}` : p.practise ? 'Practising, not working' : p.pin ? 'Set by you' : T ? T.name : 'Looking for work'), body]);
+  showPop('bld folk', [header(p.name, band ? `In ${band.name.replace(/^The /, 'the ')}` : p.practise ? 'Practicing, not working' : p.pin ? 'Set by you' : T ? T.name : 'Looking for work'), body]);
 }
-// The folk as a whole: how many work each trade, how skilled they are, and who is practising.
+// The folk as a whole: how many work each trade, how skilled they are, and who is practicing.
 const TRADE_PLURAL = { farm: 'Farmers', wood: 'Woodcutters', stone: 'Quarrymen', mine: 'Miners', hunt: 'Hunters', sea: 'Dockhands', scout: 'Scouts', smith: 'Smiths', mend: 'Menders', hand: 'Hands' };
 function showFolk() {
   G.syncFolk(S);
@@ -2808,11 +2887,11 @@ function showFolk() {
     const sk = G.tradeSkill(S, t);
     const tt = el('div', 'tt'); const more = Math.round((G.tradeBoost(S, t) - 1) * 100);
     tt.append(el('b', null, TRADE_PLURAL[t]), el('small', null, `${G.TRADES[t].work}${more >= 1 ? `, ${G.SKILL_NAMES[Math.round(sk)].toLowerCase()} on the whole, bringing in ${more} in 100 more` : ''}`));
-    const n = el('div', 'tn'); n.append(el('span', work.length >= jobs[t] ? 'ok' : 'no', `${work.length} of ${jobs[t]} places`)); if (G.teaches(S, t)) { const sp = el('span', 'ok', 'A master teaches'); sp.prepend(artImg('ic-master', 'mic')); n.append(sp); } else if (prac.length) n.append(el('span', 'no', `${prac.length} practising`));
+    const n = el('div', 'tn'); n.append(el('span', work.length >= jobs[t] ? 'ok' : 'no', `${work.length} of ${jobs[t]} places`)); if (G.teaches(S, t)) { const sp = el('span', 'ok', 'A master teaches'); sp.prepend(artImg('ic-master', 'mic')); n.append(sp); } else if (prac.length) n.append(el('span', 'no', `${prac.length} practicing`));
     r.append(ic, tt, n); list.append(r);
   }
   const idle = S.folk.filter((p) => !p.band && p.trade === 'idle').length, inBands = S.folk.filter((p) => p.band).length;
-  list.append(el('p', 'tiny', `${idle} without work, ${inBands} in bands. Tap anyone walking in the Reach to set their trade or have them practise. Practising folk learn faster but don't work.`));
+  list.append(el('p', 'tiny', `${idle} without work, ${inBands} in bands. Tap anyone walking in the Reach to set their trade or have them practice. Practicing folk learn faster but don't work.`));
   const b = el('div', 'cbtns'); b.append(btn('big', 'Back to the Reach', hideCard));
   showCard([el('h2', null, 'The folk of the Reach'), el('div', 'kick', `${S.people} souls`), rule(), list, b], true, 'wide treecard');
 }
@@ -2835,7 +2914,7 @@ function showMuster() {
   const b = el('div', 'cbtns'); b.append(btn('big', 'Back to the Reach', hideCard));
   showCard([el('h2', null, 'Muster a band'), el('div', 'kick', why || `${G.BAND.men} folk leave their work to train for ${G.BAND.days} days.`), rule(), list, b], true, 'wide treecard');
 }
-// A band's gear: arms, armour, and boots and packs, each a step at a time.
+// A band's gear: arms, armor, and boots and packs, each a step at a time.
 function showGear(id) {
   const b = S.bands.find((o) => o.id === id); if (!b) return;
   closePop();
@@ -2855,7 +2934,7 @@ function showGear(id) {
     r.append(pips, t, go); list.append(r);
   }
   const C = G.callingOf(b), R = G.rankOf(b), nextR = G.RANKS[G.RANKS.indexOf(R) + 1];
-  const vs = Object.entries(C.vs).map(([k, v]) => `\u00d7${v} against ${{ augers: 'Augers', processed: 'grey wanderers', eyrie: 'eyries', hold: 'old holds' }[k]}`);
+  const vs = Object.entries(C.vs).map(([k, v]) => `\u00d7${v} against ${{ augers: 'Augers', processed: 'gray wanderers', eyrie: 'eyries', hold: 'old holds' }[k]}`);
   const facts = el('p', 'tiny', `${C.name}${vs.length ? ', ' + vs.join(', ') : ''}${C.forest ? ', stronger in forest' : ''}${C.speed ? `, pace \u00d7${C.speed}` : ''}. ${R.name}: ${b.wins || 0} wins${nextR ? `, ${nextR.name.toLowerCase()} at ${nextR.wins}` : ''}. Strength now ${Math.round(G.bandPower(S, b))}.`);
   const bb = el('div', 'cbtns'); bb.append(btn('big', 'Back to the Reach', hideCard));
   showCard([el('h2', null, b.name), el('div', 'kick', 'Gear for the band'), rule(), list, facts, bb], true, 'wide treecard');
@@ -2871,7 +2950,7 @@ function showTree(tab = 'b') {
   };
   const lv = (k) => G.BUILDINGS[k].levels.map((l) => l.name).join(' \u203a ');
   if (tab === 'b') {
-    const NEED = { field: 'Open grass', cottage: 'Grass or hill', granary: 'Grass or hill', woodcut: 'Beside forest', quarry: 'Beside rock', mine: 'On a hill', fishery: 'Beside water', counting: 'Grass or hill', market: 'One per Reach' };
+    const NEED = { field: 'Open grass', cottage: 'Grass or hill', granary: 'Grass or hill', woodcut: 'Beside forest', quarry: 'Beside rock', mine: 'On a hill', fishery: 'Beside water', pasture: 'Open grass', well: 'Grass or hill', counting: 'Grass or hill', market: 'One per Reach' };
     for (const k of ['field', 'cottage', 'woodcut', 'granary', 'quarry', 'mine', 'counting', 'market']) { const ic = iconFor(k); ic.className = 'tic'; row(ic, G.BUILDINGS[k].name, lv(k), [tick(has(k), NEED[k])]); }
     list.append(el('p', 'tiny', 'Second and third levels need stone, so build a quarry first. Iron gear needs ore from a mine.'));
   } else {
@@ -2976,6 +3055,35 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', resi
 resize();
 showTitle();
 requestAnimationFrame(frame);
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+// Updates: when a new version is downloading, a small notice shows its progress; once it is ready the
+// player can restart into it. The Reach is saved first, so nothing is lost.
+const upd = { el: null, asked: false };
+function updNotice(m) {
+  if (!upd.el) {
+    upd.el = el('div', 'upd'); upd.el.setAttribute('role', 'status');
+    upd.el.append(el('span', 'ut'), el('i', 'ub'), el('button', 'bb sm', 'Restart now'));
+    upd.el.querySelector('i').append(el('b'));
+    upd.el.querySelector('button').addEventListener('click', () => {
+      if (S) save(); upd.asked = true; upd.el.querySelector('.ut').textContent = 'Restarting\u2026';
+      navigator.serviceWorker.getRegistration().then((r) => { if (r && r.waiting) r.waiting.postMessage('lr-apply'); else location.reload(); });
+    });
+    document.body.append(upd.el);
+  }
+  const pct = Math.round(100 * m.done / Math.max(1, m.total));
+  upd.el.classList.toggle('ready', !!m.ready);
+  const v = m.version && m.version !== 'new' ? `version ${m.version}` : 'the new version';
+  upd.el.querySelector('.ut').textContent = m.ready ? `${v[0].toUpperCase()}${v.slice(1)} is ready. Your Reach is saved first.` : `Downloading ${v}: ${pct}%`;
+  upd.el.querySelector('i b').style.width = pct + '%';
+}
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.addEventListener('message', (e) => { if (e.data && e.data.type === 'lr-update') { updNotice(e.data); if (e.source && e.source.postMessage) e.source.postMessage('lr-ack'); } });
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (upd.asked) location.reload(); });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => {
+    r.update().catch(() => {});
+    // a version that finished downloading in an earlier visit waits here
+    if (r.waiting && navigator.serviceWorker.controller) updNotice({ done: 1, total: 1, version: 'new', ready: true });
+    setInterval(() => r.update().catch(() => {}), 30 * 60 * 1000);
+  }).catch(() => {});
+}
 // For checks: a way in from tests and the browser console.
 window.__lr = { get S() { return S; }, G, Snd, showMuster, showGear, showFolk, showDeeds, folkSpots, get WALK() { return WALK; }, pickMusic, showTree, guideTick, guideNow, draw, get camGoal() { return camGoal; }, targetBox, hud, openPop, openUnit, begin, setSpeed, setPaused, showYearEnd, showHero, showMenu, showHelp, showRoads, showMaps, showSound, showScene, showCharter, closePop, fitToReach, cam, hideCard };

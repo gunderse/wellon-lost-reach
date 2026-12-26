@@ -532,3 +532,91 @@ body.titled .viewbtn { visibility: hidden; }
 @media (max-height: 520px) { #pop.tower { height: 206px; } }
 #pop.tower .cmp, #pop.tower .cmp.ok { height: 46px; }
 @media (max-height: 520px) { #pop.tower .cmp { height: 46px; margin: 3px 0; } }
+/* The road and map choices read as rows at every width, so each blurb has room for its words. */
+@media (min-width: 700px) {
+  #card .roads, #card .roads.maps { flex-direction: column; }
+  #card .road { flex: none; grid-template-columns: 60px minmax(0, 1fr); padding: 10px 14px; }
+  #card .road .med { width: 60px; height: 60px; }
+  #card .road.map { grid-template-columns: 104px minmax(0, 1fr); align-items: center; }
+  #card .road.map .mpic { grid-row: 1 / span 3; width: 96px; display: block; position: relative; margin: 0; }
+  #card .road.map .mpic .vign { width: 96px; height: 96px; }
+  #card .road.map .mpic .mini { position: absolute; right: -8px; bottom: -4px; width: 50px; max-width: none; flex: none; }
+  #card .road b { font-size: 21px; } #card .road small { font-size: 13.5px; line-height: 1.35; }
+}
+@media (min-width: 700px) and (max-height: 760px) {
+  #card .road.map { grid-template-columns: 84px minmax(0, 1fr); padding: 7px 12px; }
+  #card .road.map .mpic, #card .road.map .mpic .vign { width: 76px; height: 76px; }
+  #card .road.map .mpic .mini { width: 40px; }
+}
+@media (min-width: 700px) and (max-height: 520px) {
+  #card .roads.maps { gap: 4px; margin-top: 4px; }
+  #card .road, #card .road.map { grid-template-columns: 64px minmax(0, 1fr); padding: 4px 8px; }
+  #card .road .med { width: 40px; height: 40px; }
+  #card .road.map .mpic, #card .road.map .mpic .vign { width: 58px; height: 58px; }
+  #card .road.map .mpic .mini { width: 32px; right: -4px; bottom: -3px; }
+  #card .road b, #card .road.map b { font-size: 16px; } #card .road small, #card .road.map small { font-size: 11px; }
+}
+/* the update notice: progress while a new version downloads, then a restart button */
+.upd { position: fixed; z-index: 60; left: 50%; top: calc(var(--st) + 8px); transform: translateX(-50%); display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; width: min(320px, 86vw); box-sizing: border-box; padding: 10px 14px; border-radius: 12px; background: rgba(26,18,12,.94); border: 1px solid rgba(201,162,90,.7); color: #f0d9a8; font: 800 13px Nunito, sans-serif; box-shadow: 0 6px 18px rgba(0,0,0,.5); text-align: center; }
+.upd .ub { display: block; height: 6px; border-radius: 3px; background: rgba(240,217,168,.18); overflow: hidden; }
+.upd .ub b { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #d6b36a, #f0d9a8); transition: width .3s; }
+.upd button { display: none; justify-self: center; }
+.upd.ready .ub { display: none; } .upd.ready button { display: inline-flex; }
+#card .road { align-content: start; }
+#card .road .med, #card .road.map .mpic { align-self: center; }
+/* The side panel always fits its window: the overview map gives up height first, then the rows tighten,
+   so the pause, speed and music buttons stay in view at every height. */
+body.side #panel { overflow: hidden; }
+body.side #mini { width: auto; max-width: 100%; height: auto; max-height: max(110px, calc(100vh - 590px)); align-self: center; }
+@media (max-height: 760px) and (min-height: 521px) {
+  body.side #panel { gap: 5px; padding-top: calc(var(--st) + 10px); padding-bottom: calc(var(--sb) + 8px); }
+  body.side #mini { max-height: max(96px, calc(100vh - 540px)); }
+  .prow { height: 21px; } .rost { height: 31px; } .rost .ri { height: 22px; }
+  #p-month { font-size: 24px; } #glass { height: 40px; }
+  #p-fore { min-height: 0; } .ptitle { font-size: 16px; padding-top: 4px; }
+  body.side .rb { width: 40px; height: 40px; } body.side .rb.sm { width: 34px; height: 34px; }
+}
+@media (max-height: 640px) and (min-height: 521px) { #p-fore { display: none; } }
+/* Build tiles: ten of them now, in equal tiles, each name on one line and every cost on one row. */
+.opts { grid-template-rows: repeat(4, minmax(0, 1fr)); }
+#pop.build { height: 480px; }
+.opt { gap: 1px; padding: 4px 3px; justify-content: center; }
+.opt canvas, .opt img.ic { width: 38px; height: 30px; }
+.opt .on { height: 17px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; font-size: 13px; line-height: 17px; }
+.opt .cost { flex-wrap: nowrap; white-space: nowrap; gap: 4px; height: 15px; font-size: 11px; max-width: 100%; justify-content: center; }
+.opt .cost > * { white-space: nowrap; display: inline-flex; align-items: center; gap: 1px; }
+.opt .cost img, .opt .cost .ico { width: 12px; height: 12px; flex: none; }
+.opt .why { height: 25px; font-size: 10px; line-height: 1.2; max-width: 100%; }
+@media (min-width: 900px) and (min-height: 640px) { #pop.build { height: 500px; width: 320px; } }
+@media (max-height: 760px) and (orientation: portrait) {
+  #pop.build { height: 380px; }
+  #pop.build .opts { grid-template-columns: repeat(5, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
+  #pop.build .opt .on { height: 15px; line-height: 15px; font-size: 11.5px; }
+  #pop.build .opt .cost { gap: 2px; font-size: 10px; }
+  #pop.build .opt .cost img { width: 10px; height: 10px; }
+}
+@media (max-height: 520px) {
+  .opts { grid-template-columns: repeat(5, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
+  #pop.build { height: 330px; width: 540px; }
+  .opt canvas, .opt img.ic { width: 34px; height: 26px; }
+}
+@media (max-height: 640px) and (min-height: 521px) { body.side #pop.build { height: 430px; } }
+@media (max-height: 760px) and (orientation: portrait) {
+  #pop.build .opts { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(3, minmax(0, 1fr)); }
+  #pop.build { height: 384px; }
+  #pop.build .opt .on { font-size: 12px; }
+}
+@media (max-height: 600px) and (min-height: 521px) {
+  body.side #mini { max-height: 84px; }
+  .ptitle { display: none; } .rost { height: 27px; } .rost .ri { height: 20px; } .prow { height: 19px; }
+  #p-month { font-size: 21px; } #glass { height: 34px; width: 24px; flex-basis: 24px; }
+}
+/* Eleven town buildings since the pastures: a sixth column on short landscape screens. */
+@media (max-height: 520px) {
+  .opts { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  #pop.build { width: min(600px, calc(100vw - 24px)); }
+  body.side #pop.build { width: min(600px, calc(100vw - 304px)); }
+  #pop.build .opt .on { font-size: 11.5px; }
+  #pop.build .opt .cost { gap: 2px; font-size: 10px; }
+  #pop.build .opt .cost img { width: 10px; height: 10px; }
+}
