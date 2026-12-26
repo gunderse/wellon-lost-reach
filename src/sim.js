@@ -6,7 +6,7 @@
 // the heroes who settle them. Milestone 4: the Wither, Auger raids, the Processed, and bands.
 // Quarter names, bonuses, every hero line, band names and threat numbers are drafts for Eric.
 
-export const VERSION = '0.14.0';
+export const VERSION = '0.15.0';
 export const SAVE_KEY = 'lr-save';
 
 // The Wellon year as the game counts it, from planting to the end of winter. Month names are
@@ -241,9 +241,19 @@ function noise(x, y, seed) {
 }
 const fbm = (x, y, seed) => (noise(x, y, seed) * 0.6 + noise(x * 2.1, y * 2.1, seed + 7) * 0.3 + noise(x * 4.3, y * 4.3, seed + 13) * 0.1);
 
+// Three kinds of Reach to settle. Names, numbers and blurbs are drafts.
+export const MAPS = {
+  vale: { name: 'The Green Vale', blurb: 'Good grass, a river and woods close by. The gentlest start.', rock: 0.68, hill: 0.58, forest: 0.56, holds: 2, eyries: 2, wither: 1, coast: false },
+  ridge: { name: 'The High Ridge', blurb: 'Hills and rock all round. Little farmland, a quarter more ore and three old holds.', rock: 0.64, hill: 0.52, forest: 0.6, holds: 3, eyries: 2, wither: 0.8, coast: false, ore: 1.25 },
+  shore: { name: 'The Grey Shore', blurb: 'The sea along the south. Docks trade a third more, but three Auger eyries.', rock: 0.7, hill: 0.6, forest: 0.56, holds: 2, eyries: 3, wither: 1.1, coast: true, sea: 1.3 },
+};
+export const MAP_ORDER = ['vale', 'ridge', 'shore'];
+export const mapOf = (S) => MAPS[S.map] || MAPS.vale;
+
 // Terrain: grass, forest, hill, water, rock. The keep sits a little west of the middle on open grass,
 // with forest and hills within reach, and a river running roughly north to south in the east.
-export function makeMap(seed) {
+export function makeMap(seed, map = 'vale') {
+  const M = MAPS[map] || MAPS.vale;
   const t = [];
   const keep = { x: Math.floor(MAP_W * 0.38), y: Math.floor(MAP_H * 0.45) };
   const riverX = MAP_W * 0.72 + (hash2(1, 2, seed) - 0.5) * 4;
@@ -253,10 +263,11 @@ export function makeMap(seed) {
       const f = fbm(x / 5 + 40, y / 5 + 40, seed + 3); // forest
       const r = riverX + Math.sin(y / 3.1 + seed) * 2.2;
       let k = 'grass';
-      if (Math.abs(x - r) < 0.9) k = 'water';
-      else if (e > 0.68) k = 'rock';
-      else if (e > 0.58) k = 'hill';
-      else if (f > 0.56) k = 'forest';
+      const sea = M.coast && y >= MAP_H - 3.2 + Math.sin(x / 2.7 + seed) * 1.1 + noise(x / 3, 1, seed + 17) * 0.8;
+      if (sea || Math.abs(x - r) < 0.9) k = 'water';
+      else if (e > M.rock) k = 'rock';
+      else if (e > M.hill) k = 'hill';
+      else if (f > M.forest) k = 'forest';
       else if (e < 0.24) k = 'water';
       t.push(k);
     }
@@ -264,6 +275,12 @@ export function makeMap(seed) {
   // Clear the keep's ground and a ring of grass round it, and make sure a forest edge is near.
   const set = (x, y, k) => { if (x >= 0 && y >= 0 && x < MAP_W && y < MAP_H) t[y * MAP_W + x] = k; };
   for (let dy = -2; dy <= 3; dy++) for (let dx = -2; dx <= 3; dx++) set(keep.x + dx, keep.y + dy, 'grass');
+  // On the ridge, a little farmland always lies just south and west of the keep.
+  if (map === 'ridge') for (let dy = 3; dy <= 5; dy++) for (let dx = -4; dx <= 1; dx++) { const i = (keep.y + dy) * MAP_W + keep.x + dx; if (t[i] && t[i] !== 'water') set(keep.x + dx, keep.y + dy, 'grass'); }
+  // There is always a hill or rock within reach for a quarry or a mine.
+  let rocky = 0;
+  for (let dy = -7; dy <= 7; dy++) for (let dx = -7; dx <= 7; dx++) { const k = t[(keep.y + dy) * MAP_W + keep.x + dx]; if (k === 'hill' || k === 'rock') rocky++; }
+  if (rocky < 4) { set(keep.x + 5, keep.y - 4, 'rock'); set(keep.x + 6, keep.y - 4, 'hill'); set(keep.x + 5, keep.y - 5, 'hill'); }
   let woods = 0;
   for (let dy = -6; dy <= 6; dy++) for (let dx = -6; dx <= 6; dx++) {
     const x = keep.x + dx, y = keep.y + dy;
@@ -279,14 +296,15 @@ export function makeMap(seed) {
 
 export const tileAt = (S, x, y) => (x < 0 || y < 0 || x >= MAP_W || y >= MAP_H ? null : S.tiles[y * MAP_W + x]);
 
-export function newGame({ seed = 1 + Math.floor(Math.random() * 1e6) } = {}) {
-  const { tiles, keep } = makeMap(seed);
+export function newGame({ seed = 1 + Math.floor(Math.random() * 1e6), map = 'vale' } = {}) {
+  if (!MAPS[map]) map = 'vale';
+  const { tiles, keep } = makeMap(seed, map);
   const S = {
-    v: 1, version: VERSION, seed, tiles,
+    v: 1, version: VERSION, seed, map, tiles,
     year: 1, day: 0, // day 0..DAYS_PER_YEAR-1 of the game year
     dayFrac: 0,
     crowns: 160, timber: 70, grain: 430, stone: 0, ore: 0, feastWeeks: 0, feastSeason: -1,
-    relics: [], tasks: {}, star: null, starIron: 0, fairYear: 0,
+    relics: [], tasks: {}, star: null, starIron: 0, fairYear: 0, pedlarYear: 0, seedYear: 0,
     heroes: {}, arrivals: [], heroSay: 0,
     bands: [], foes: [], eyries: [], holds: [], wither: [], raidIn: 0, unitId: 1,
     road: null, title: 0, scenes: [], life: freshLife(), won: false,
@@ -570,7 +588,7 @@ function restday(S) {
   if (share) {
     let g = 0;
     for (const b of S.buildings) if (b.kind === 'field' && !withered(S, b.x, b.y)) { const l = working(b); if (l) g += l.grain * st * share * fitness(b) * tools(S); }
-    g = Math.round(g * tradeBoost(S, 'farm') * (1 + relicBonus(S, 'farm')));
+    g = Math.round(g * tradeBoost(S, 'farm') * (1 + relicBonus(S, 'farm') + (S.seedYear === S.year ? PEDLAR.seed.v : 0)));
     if (g > 0) { S.grain += g; S.totals.harvest += g; if (share === 1) note(S, `Harvest: ${g} grain gathered.`, 'good', 'harvest'); }
   }
   // Timber.
@@ -589,13 +607,13 @@ function restday(S) {
   // Ore from the mines.
   let ore = 0;
   for (const b of S.buildings) if (b.kind === 'mine') { const l = working(b); if (l) ore += l.ore * st * (winter ? 0.6 : 1) * fitness(b) * tools(S); }
-  ore = Math.round(ore * tradeBoost(S, 'mine'));
+  ore = Math.round(ore * tradeBoost(S, 'mine') * (mapOf(S).ore || 1));
   S.ore = (S.ore || 0) + ore; S.totals.ore = (S.totals.ore || 0) + ore;
   // Taxes, more with a market, into a chest that holds only so much.
   const tx = Math.round(S.people * TAX[S.tax].perHead * (0.6 + S.mood / 250) * (1 + trade(S).trade + relicBonus(S, 'tithe')));
   S.crowns += tx; S.totals.taxes += tx;
   // Trade at the dock.
-  const sea = Math.round(seaTrade(S) * tradeBoost(S, 'sea'));
+  const sea = Math.round(seaTrade(S) * tradeBoost(S, 'sea') * (mapOf(S).sea || 1));
   if (sea > 0) { S.crowns += sea; S.totals.sea += sea; }
   const over = clampCrowns(S);
   if (over > 0 && !S.seen.chestFull) { S.seen.chestFull = true; note(S, `The keep's chest is full and ${over} crowns of tithe were turned away. A counting-house holds more.`, 'warn', 'coin'); }
@@ -948,9 +966,9 @@ export function setupHolds(S) {
     if ((t === 'hill' || t === 'grass') && d >= 8 && d <= 13 && !(S.eyries || []).some((e) => Math.hypot(e.x - x, e.y - y) < 5)) spots.push([x, y]);
   }
   S.holds = [];
-  for (let i = 0; i < 2 && spots.length; i++) {
+  for (let i = 0; i < mapOf(S).holds && spots.length; i++) {
     let j = Math.floor(r() * spots.length);
-    for (let tries = 0; tries < 30 && S.holds.some((h) => Math.hypot(h.x - spots[j][0], h.y - spots[j][1]) < 9); tries++) j = Math.floor(r() * spots.length);
+    for (let tries = 0; tries < 30 && S.holds.some((h) => Math.hypot(h.x - spots[j][0], h.y - spots[j][1]) < (mapOf(S).holds > 2 ? 6 : 9)); tries++) j = Math.floor(r() * spots.length);
     const [x, y] = spots.splice(j, 1)[0];
     const left = RELIC_ORDER.filter((k) => !S.holds.some((h) => h.relic === k));
     S.holds.push({ id: S.unitId++, x, y, cleared: false, relic: left[Math.floor(r() * left.length)] });
@@ -968,10 +986,10 @@ function setupThreats(S) {
     if ((t === 'rock' || t === 'hill') && d >= 9 && d <= 14) spots.push([x, y]);
   }
   S.eyries = [];
-  for (let i = 0; i < 2 && spots.length; i++) {
+  for (let i = 0; i < mapOf(S).eyries && spots.length; i++) {
     let j = Math.floor(r() * spots.length);
     // keep the two apart
-    for (let tries = 0; tries < 20 && S.eyries.some((e) => Math.hypot(e.x - spots[j][0], e.y - spots[j][1]) < 8); tries++) j = Math.floor(r() * spots.length);
+    for (let tries = 0; tries < 20 && S.eyries.some((e) => Math.hypot(e.x - spots[j][0], e.y - spots[j][1]) < (mapOf(S).eyries > 2 ? 6 : 8)); tries++) j = Math.floor(r() * spots.length);
     const [x, y] = spots.splice(j, 1)[0];
     S.eyries.push({ id: S.unitId++, x, y, cleared: false });
   }
@@ -1261,7 +1279,7 @@ function threatsWeekly(S) {
   const before = witherDepth(S);
   for (let y = 0; y < MAP_H; y++) {
     let d = S.wither[y];
-    if (m >= 6) d += (0.07 + 0.025 * S.year) * (0.7 + 0.6 * noise(S.day * 0.1, y * 0.3, S.seed + 5));
+    if (m >= 6) d += (0.07 + 0.025 * S.year) * mapOf(S).wither * (0.7 + 0.6 * noise(S.day * 0.1, y * 0.3, S.seed + 5));
     else if (song > 0 || ward > 0) d -= song / 12 * 0.22 + ward;
     S.wither[y] = Math.max(0.5, Math.min(MAP_W * 0.45, d));
   }
@@ -1378,7 +1396,47 @@ function harvestFair(S) {
   S.scenes.push({ kind: 'fair', year: S.year, winners });
   note(S, `The harvest fair: ${winners.length ? `${winners.length} trades showed their best` : 'games and dancing on the green'}. Folk are gladder for a month.`, 'good', 'feast');
 }
+// A pedlar's cart comes up the road each Greenrise with three offers. Wares and prices are drafts.
+export const PEDLAR = {
+  grain: { name: 'Sell grain', text: 'The pedlar buys 100 grain for 60 crowns.', give: { grain: 100 }, get: { crowns: 60 }, need: 250 },
+  ore: { name: 'Iron ore', text: '16 ore from a mine in the west.', cost: { crowns: 80 }, get: { ore: 16 } },
+  timber: { name: 'Seasoned timber', text: '60 timber, ready to build with.', cost: { crowns: 50 }, get: { timber: 60 } },
+  stone: { name: 'Cut stone', text: '50 cut stone off the back of the cart.', cost: { crowns: 60 }, get: { stone: 50 } },
+  seed: { name: 'Western seed', text: 'Fields bring in a tenth more for the rest of this year.', cost: { crowns: 90 }, v: 0.1 },
+  tonic: { name: 'Keeper\u2019s tonic', text: 'Every band is mended at once, and folk are a little gladder.', cost: { crowns: 70 } },
+};
+export const PEDLAR_ORDER = ['grain', 'ore', 'timber', 'stone', 'seed', 'tonic'];
+export const pedlarCost = (k) => ({ crowns: 0, timber: 0, ...(PEDLAR[k].cost || {}) });
+export function pedlarWhyNot(S, k) {
+  const P = PEDLAR[k]; if (!P) return 'Not on the cart.';
+  if (P.need && S.grain < P.need) return `Keep at least ${P.need} grain to sell.`;
+  if (!canAfford(S, pedlarCost(k))) return 'Not enough in the stores.';
+  if (k === 'tonic' && !S.bands.some((b) => b.hp < 100)) return 'Every band is already whole.';
+  if (k === 'seed' && S.seedYear === S.year) return 'Already sown this year.';
+  return null;
+}
+export function pedlarBuy(S, k) {
+  if (pedlarWhyNot(S, k)) return false;
+  const P = PEDLAR[k];
+  pay(S, pedlarCost(k));
+  if (P.give) S.grain -= P.give.grain;
+  if (P.get) for (const [r, n] of Object.entries(P.get)) S[r] = (S[r] || 0) + n;
+  if (k === 'seed') S.seedYear = S.year;
+  if (k === 'tonic') { for (const b of S.bands) b.hp = 100; S.mood = Math.min(100, S.mood + 5); }
+  S.totals.pedlar = (S.totals.pedlar || 0) + 1;
+  note(S, `Bought from the pedlar: ${P.name.toLowerCase()}.`, 'good', 'coin');
+  return true;
+}
+function pedlarWatch(S) {
+  if (S.pedlarYear === S.year || monthOf(S) !== 1 || S.people < 14) return;
+  S.pedlarYear = S.year;
+  const r = rng(S.seed * 61 + S.year * 17), pool = PEDLAR_ORDER.slice(), offers = [];
+  while (offers.length < 3 && pool.length) offers.push(pool.splice(Math.floor(r() * pool.length), 1)[0]);
+  S.scenes.push({ kind: 'pedlar', year: S.year, offers });
+  note(S, 'A pedlar\u2019s cart has come up the road from the west.', 'good', 'coin');
+}
 function weeklyWonders(S) {
+  pedlarWatch(S);
   if (monthOf(S) === 0 || S.day < 7 || Object.keys(S.heroes).some((h) => !S.tasks[h] || S.tasks[h].year !== S.year)) offerTasks(S);
   checkTasks(S);
   starWatch(S);
@@ -1405,7 +1463,8 @@ export function restore(text) {
     if (!Array.isArray(S.relics)) S.relics = []; S.relics = S.relics.filter((r) => RELICS[r]);
     if (!S.tasks || typeof S.tasks !== 'object') S.tasks = {};
     if (S.star && !Number.isFinite(S.star.x)) S.star = null; if (S.star === undefined) S.star = null;
-    for (const k of ['starIron', 'fairYear', 'fairWeeks', 'papers']) if (!Number.isFinite(S[k])) S[k] = 0;
+    for (const k of ['starIron', 'fairYear', 'fairWeeks', 'papers', 'pedlarYear', 'seedYear']) if (!Number.isFinite(S[k])) S[k] = 0;
+    if (!MAPS[S.map]) S.map = 'vale';
     if (!Number.isFinite(S.feastWeeks)) S.feastWeeks = 0;
     if (!Number.isFinite(S.feastSeason)) S.feastSeason = -1;
     for (const b of S.buildings) if (!Number.isFinite(b.cond)) b.cond = 100;
@@ -1421,7 +1480,7 @@ export function restore(text) {
     for (const h of S.holds) if (!RELICS[h.relic]) { const left = RELIC_ORDER.filter((k) => !S.holds.some((o) => o.relic === k)); h.relic = left[h.id % left.length]; }
     if (!ROADS[S.road]) S.road = null;
     if (!Number.isInteger(S.title) || !TITLES[S.title]) S.title = 0;
-    S.scenes = Array.isArray(S.scenes) ? S.scenes.filter((x) => x && ['title', 'won', 'relic', 'star', 'fair'].includes(x.kind)) : [];
+    S.scenes = Array.isArray(S.scenes) ? S.scenes.filter((x) => x && ['title', 'won', 'relic', 'star', 'fair', 'pedlar'].includes(x.kind)) : [];
     S.life = { ...freshLife(), ...(S.life || {}) };
     S.won = !!S.won;
     S.bands = S.bands.filter((b) => Number.isFinite(b.x) && Number.isFinite(b.men));

@@ -1157,6 +1157,7 @@ function draw() {
     props.push({ x: (b.x + n / 2) * TILE, foot: (b.y + n) * TILE, fn: (c, mm) => { if (b.work > 0) drawSite(c, b, mm); else drawBuilding(c, b.kind, b.level, b.x * TILE, b.y * TILE, mm); if (b.work <= 0 || b.level > 0) drawHero(c, b); pips(c, b); } });
   }
   if (S.feastWeeks > 0) { const fx = (k.x + 1.9) * TILE, fy = (k.y + 2.35) * TILE; props.push({ x: fx, foot: fy, fn: (c, mm) => pieceW(c, 'lr-feast', fx, fy, TILE * 0.95, mm) }); }
+  if (S.fairWeeks > 0) { const fx = (k.x - 0.6) * TILE, fy = (k.y + 2.6) * TILE; props.push({ x: fx, foot: fy, fn: (c, mm) => pieceW(c, 'lr-fair', fx, fy, TILE * 1.25, mm) }); }
   unitProps(props);
   props.sort((p, q) => p.foot - q.foot);
   for (const it of props) {
@@ -1201,7 +1202,9 @@ for (const n of ['hs-pine', 'hs-pine2', 'fx-pebbles', 'fx-tuft', 'fg-militia', '
   'lr-feast', 'lr-stooks', 'fg-golem', 'lr-lodge', 'lr-lodge2', 'lr-lodge3', 'lr-keepers', 'lr-keepers2', 'lr-keepers3',
   'lr-hold', 'lr-hold2', 'lr-holdstone', 'lr-fd-tilled', 'lr-fd-young', 'lr-fd-ripe', 'lr-fd-stubble', 'lr-crater',
   ...['farmhands', 'woodcutters', 'quarrymen', 'hunters', 'dockhands', 'scouts', 'smiths', 'wardens'].map((k) => 'fg-c-' + k),
-  ...['farm', 'wood', 'stone', 'hunt', 'sea', 'smith', 'mend', 'hand'].map((k) => 'fg-t-' + k)]) { const im = new Image(); im.src = `art/${n}.webp`; im.onload = artLoaded; ART[n] = im; }
+  ...['farm', 'wood', 'stone', 'hunt', 'sea', 'smith', 'mend', 'hand'].map((k) => 'fg-t-' + k),
+  'lr-mine', 'lr-mine2', 'lr-mine3', 'lr-fair', 'ic-ore', 'ic-stariron', 'ic-deed', 'ic-papers', 'ic-master', 'ic-starblade',
+  ...['horn', 'plough', 'level', 'charter', 'lamp', 'bell'].map((k) => 'ic-relic-' + k)]) { const im = new Image(); im.src = `art/${n}.webp`; im.onload = artLoaded; ART[n] = im; }
 // once every painted piece is in, the side panel's icons are drawn again with them
 let artLeft = 0, rosterTimer = 0;
 function artLoaded() { dirty = true; if (--artLeft <= 0 && typeof buildRoster === 'function') { clearTimeout(rosterTimer); rosterTimer = setTimeout(() => { ICONS.clear(); buildRoster(); if (S) panel(); }, 50); } }
@@ -2137,10 +2140,10 @@ function showTitle() {
   if (saved) {
     b.append(btn('big', 'Carry on', () => { Snd.start(); begin(saved); }));
     b.append(btn('big bone', newArm ? 'Tap again to start over' : 'Start a new Reach', () => {
-      if (newArm) { newArm = 0; Snd.start(); begin(G.newGame()); } else { newArm = 1; showTitle(); setTimeout(() => { newArm = 0; }, 3000); }
+      if (newArm) { newArm = 0; Snd.start(); showMaps(showTitle); } else { newArm = 1; showTitle(); setTimeout(() => { newArm = 0; }, 3000); }
     }));
     nodes.push(el('p', 'tiny', `Saved: year ${saved.year}, ${G.dateText(saved)}, ${saved.people} folk.`));
-  } else b.append(btn('big', 'Begin', () => { Snd.start(); begin(G.newGame()); }));
+  } else b.append(btn('big', 'Begin', () => { Snd.start(); showMaps(showTitle); }));
   b.append(btn('big bone', 'Load from a file', pickFile));
   b.append(libraryBtn());
   nodes.push(b, el('p', 'tiny', `Version ${G.VERSION}`));
@@ -2175,9 +2178,9 @@ function showMenu() {
   b.append(libraryBtn());
   b.append(pair(btn('big bone half', 'Help', showHelp), btn('big bone half', 'Save to a file', exportSave)));
   b.append(pair(btn('big bone half', 'Load a file', pickFile), btn('big bone half', newArm ? 'Tap again' : 'New Reach', () => {
-    if (newArm) { newArm = 0; begin(G.newGame()); } else { newArm = 1; showMenu(); setTimeout(() => { newArm = 0; }, 3000); }
+    if (newArm) { newArm = 0; showMaps(showMenu); } else { newArm = 1; showMenu(); setTimeout(() => { newArm = 0; }, 3000); }
   })));
-  showCard([el('h2', null, 'The Lost Reach'), el('div', 'kick', `Year ${S.year} · ${G.dateText(S)}`), rule(), b, el('p', 'tiny', `Version ${G.VERSION}`)], true);
+  showCard([el('h2', null, 'The Lost Reach'), el('div', 'kick', `${G.mapOf(S).name} · Year ${S.year} · ${G.dateText(S)}`), rule(), b, el('p', 'tiny', `Version ${G.VERSION}`)], true);
 }
 function showHelp() {
   const L = el('div', 'helpl');
@@ -2266,13 +2269,27 @@ function showScene(sc) {
   } else if (sc.kind === 'star') {
     b.append(btn('big', 'Show me the crater', () => { next(); if (S.star) { cam.x = (S.star.x + 0.5) * TILE; cam.y = (S.star.y + 0.5) * TILE; clampCam(); openUnit('star', S.star.id); } }));
     showCard([el('div', 'kick', 'A falling star'), el('h2', null, 'A star fell in the night'), artImg('lr-crater', 'hbig wide'), el('p', 'hq', 'It struck open ground within sight of the keep. Something glints in the crater, too hot to touch at first.'), rule(), el('p', 'tiny', 'Send a band to bring back the star-iron. A smithy row can forge it into blades for one band.'), b]);
+  } else if (sc.kind === 'pedlar') {
+    const list = el('div', 'tree pedlar');
+    for (const k of sc.offers) {
+      const P = G.PEDLAR[k], why = G.pedlarWhyNot(S, k), r = el('div', 'trow');
+      const t = el('div', 'tt'); t.append(el('b', null, P.name), el('small', null, P.text));
+      const gv = el('div', 'tn');
+      if (P.give) gv.append(el('span', S.grain < P.need ? 'no' : null, `${P.give.grain} grain`)); else gv.append(costLine(G.pedlarCost(k), true));
+      const go = el('button', 'bb sm', why ? (why === 'Not enough in the stores.' ? 'Too dear' : 'Not now') : P.give ? 'Sell' : 'Buy');
+      go.disabled = !!why; if (why) go.title = why;
+      go.addEventListener('click', () => { if (G.pedlarBuy(S, k)) { Snd.play('coin'); next(); } });
+      r.append(t, gv, go); list.append(r);
+    }
+    b.append(btn('big bone', 'Send the cart on', next));
+    showCard([el('div', 'kick', `Year ${sc.year}, Greenrise`), el('h2', null, 'A pedlar\u2019s cart'), el('p', 'tiny', 'One bargain before the cart moves on.'), list, rule(), b], false, 'wide');
   } else if (sc.kind === 'fair') {
     b.append(btn('big', 'Back to work', next));
     const L = el('div', 'ledger');
     for (const w of sc.winners.slice(0, 6)) L.append(el('span', null, `Best ${G.TRADES[w.trade].name.toLowerCase()}`), el('b', null, w.name));
     if (!sc.winners.length) L.append(el('span', null, 'Games on the green'), el('b', null, 'Everyone'));
     Snd.play('feast');
-    showCard([el('div', 'kick', `Year ${sc.year}, Greymarch`), el('h2', null, 'The harvest fair'), L, rule(), el('p', 'tiny', 'Each winner learned from showing their trade, and everyone else from watching. Folk are gladder for a month.'), b]);
+    showCard([el('div', 'kick', `Year ${sc.year}, Greymarch`), el('h2', null, 'The harvest fair'), artImg('lr-fair', 'hbig wide'), L, rule(), el('p', 'tiny', 'Each winner learned from showing their trade, and everyone else from watching. Folk are gladder for a month.'), b]);
   } else {
     b.append(btn('big', 'Carry on', next));
     scene('triumph', `ouldeon-won-${sc.road}`);
@@ -2297,6 +2314,7 @@ function showDeeds() {
     const r = el('div', 'trow');
     const im = heroImg(h); im.className = im.classList.contains('none') ? 'tic hp hpt none' : 'tic hp';
     const tt = el('div', 'tt'); tt.append(el('b', null, G.HEROES[h].name), el('small', null, t.text));
+    if (!t.done && t.year === S.year) { const d = artImg('ic-deed', 'deedic'); tt.firstChild.prepend(d); }
     const n = el('div', 'tn'); n.append(el('span', t.done ? 'ok' : 'no', t.done ? '\u2713 Done' : t.year === S.year ? `${t.n} of ${t.goal}` : 'Next year'));
     r.append(im, tt, n); list.append(r);
   }
@@ -2308,7 +2326,9 @@ function showDeeds() {
     r.append(ic, tt, el('div', 'tn')); list.append(r);
   }
   const left = (S.holds || []).filter((h) => !h.cleared).length;
-  const star = S.starUsed ? 'Star-iron blades: forged.' : S.starIron ? 'Star-iron: ready for a smithy row to forge.' : S.star && !S.star.taken ? 'A fallen star waits in its crater.' : '';
+  const star = S.starUsed ? 'Star-iron blades: forged.' : S.starIron ? '' : S.star && !S.star.taken ? 'A fallen star waits in its crater.' : '';
+  if (S.papers > 0) { const r = el('div', 'trow'); const ic = el('i', 'cic relic'); ic.style.backgroundImage = 'url(art/ic-papers.webp)'; const tt = el('div', 'tt'); tt.append(el('b', null, 'Pike\u2019s papers'), el('small', null, 'They turn the next Auger flock away.')); r.append(ic, tt, el('div', 'tn')); list.append(r); }
+  if (S.starIron > 0 && !S.starUsed) { const r = el('div', 'trow'); const ic = el('i', 'cic relic'); ic.style.backgroundImage = 'url(art/ic-stariron.webp)'; const tt = el('div', 'tt'); tt.append(el('b', null, 'Star-iron'), el('small', null, 'A smithy row can forge it into blades.')); r.append(ic, tt, el('div', 'tn')); list.append(r); }
   list.append(el('p', 'tiny', `${left ? `${left} old hold${left > 1 ? 's' : ''} still guard a relic.` : 'Every old hold is broken.'} ${star}`));
   const b = el('div', 'cbtns'); b.append(btn('big', 'Back to the Reach', hideCard));
   showCard([el('h2', null, 'Deeds and relics'), el('div', 'kick', `Year ${S.year}`), rule(), list, b], true, 'wide treecard');
@@ -2335,9 +2355,37 @@ function showCharter() {
   nodes.push(b);
   showCard(nodes, true);
 }
+// Choose which kind of Reach to settle. Each choice shows a small map of the very ground it would be.
+let mapSeeds = null;
+function miniMap(seed, map) {
+  const S2 = G.newGame({ seed, map }), cv = document.createElement('canvas'), z = 4;
+  cv.width = G.MAP_W * z; cv.height = G.MAP_H * z; cv.className = 'mini';
+  const c = cv.getContext('2d');
+  for (let y = 0; y < G.MAP_H; y++) for (let x = 0; x < G.MAP_W; x++) { c.fillStyle = MINI_COL[S2.tiles[y * G.MAP_W + x]] || '#555'; c.fillRect(x * z, y * z, z, z); }
+  const dot = (x, y, col, r) => { c.fillStyle = '#1a120c'; c.beginPath(); c.arc(x * z + z / 2, y * z + z / 2, r + 1.2, 0, 7); c.fill(); c.fillStyle = col; c.beginPath(); c.arc(x * z + z / 2, y * z + z / 2, r, 0, 7); c.fill(); };
+  const k = S2.buildings[0]; dot(k.x + 0.5, k.y + 0.5, '#f0c35c', 4);
+  for (const e of S2.eyries) dot(e.x, e.y, '#c0503a', 3);
+  for (const h of S2.holds) dot(h.x, h.y, '#d8d2c4', 3);
+  return cv;
+}
+function showMaps(back) {
+  if (!mapSeeds) mapSeeds = G.MAP_ORDER.map(() => 1 + Math.floor(Math.random() * 1e6));
+  const list = el('div', 'roads maps');
+  G.MAP_ORDER.forEach((m, i) => {
+    const M = G.MAPS[m], o = el('button', 'road map');
+    const legend = `${M.holds} old holds, ${M.eyries} eyries`;
+    o.append(miniMap(mapSeeds[i], m), el('b', null, M.name), el('span', null, legend), el('small', null, M.blurb));
+    o.addEventListener('click', () => { const sd = mapSeeds[i]; mapSeeds = null; begin(G.newGame({ seed: sd, map: m })); });
+    list.append(o);
+  });
+  const b = el('div', 'cbtns');
+  const row = el('div', 'pair'); row.append(btn('big bone half', 'Back', () => back()), btn('big bone half', 'Other maps', () => { mapSeeds = null; showMaps(back); })); b.append(row);
+  showCard([el('div', 'kick', 'A new Reach'), el('h2', null, 'Where will you settle?'), rule(), list,
+    el('p', 'tiny maplegend', 'Gold: your keep. Red: Auger eyries. White: old holds.'), b], false, 'wide');
+}
 function showLost() {
   const b = el('div', 'cbtns');
-  b.append(btn('big', 'Start a new Reach', () => begin(G.newGame())));
+  b.append(btn('big', 'Start a new Reach', () => showMaps(showLost)));
   showCard([el('h2', null, 'The Reach stands empty'), rule(), el('p', null, 'The last of your folk have gone west again. Keep the granaries full before winter, and the stores ahead of the settlers.'), b]);
 }
 
@@ -2570,7 +2618,7 @@ function showFolk() {
     const sk = G.tradeSkill(S, t);
     const tt = el('div', 'tt'); const more = Math.round((G.tradeBoost(S, t) - 1) * 100);
     tt.append(el('b', null, TRADE_PLURAL[t]), el('small', null, `${G.TRADES[t].work}${more >= 1 ? `, ${G.SKILL_NAMES[Math.round(sk)].toLowerCase()} on the whole, bringing in ${more} in 100 more` : ''}`));
-    const n = el('div', 'tn'); n.append(el('span', work.length >= jobs[t] ? 'ok' : 'no', `${work.length} of ${jobs[t]} places`)); if (G.teaches(S, t)) n.append(el('span', 'ok', 'A master teaches')); else if (prac.length) n.append(el('span', 'no', `${prac.length} practising`));
+    const n = el('div', 'tn'); n.append(el('span', work.length >= jobs[t] ? 'ok' : 'no', `${work.length} of ${jobs[t]} places`)); if (G.teaches(S, t)) { const sp = el('span', 'ok', 'A master teaches'); sp.prepend(artImg('ic-master', 'mic')); n.append(sp); } else if (prac.length) n.append(el('span', 'no', `${prac.length} practising`));
     r.append(ic, tt, n); list.append(r);
   }
   const idle = S.folk.filter((p) => !p.band && p.trade === 'idle').length, inBands = S.folk.filter((p) => p.band).length;
@@ -2606,8 +2654,9 @@ function showGear(id) {
     const lv = (b.gear && b.gear[slot]) || 0, tiers = G.GEAR[slot].tiers, now = tiers[lv], next = tiers[lv + 1];
     const eff = (t) => (t.pow ? `Strength \u00d7${t.pow}` : t.hurt ? (t.hurt === 1 ? 'No protection' : `Hurt ${Math.round((1 - t.hurt) * 100)} in 100 less`) : t.speed === 1 ? 'Normal pace' : `Pace \u00d7${t.speed}`);
     const r = el('div', 'trow gearrow');
-    const pips = el('div', 'gpips'); tiers.forEach((_, i) => pips.append(el('i', i <= lv ? 'on' : null)));
+    const pips = el('div', 'gpips'); tiers.forEach((_, i) => pips.append(el('i', (i <= lv ? 'on' : '') + (tiers[i].star ? ' star' : ''))));
     const t = el('div', 'tt'); t.append(el('b', null, `${G.GEAR[slot].name}: ${now.name}`), el('small', null, `${eff(now)}. ${now.text}`));
+    if (now.star || (next && next.star && S.starIron > 0)) t.firstChild.prepend(artImg('ic-starblade', 'deedic'));
     if (next) { const nx = el('small', 'nx', `Next, ${next.name.toLowerCase()}: ${eff(next)}. ${next.text} `); nx.append(costLine(next.cost, true)); t.append(nx); }
     const why = G.gearWhyNot(S, b, slot);
     const go = el('button', 'bb sm', !next ? 'The best' : !why ? 'Upgrade' : why === 'Not enough in the stores.' ? 'Too dear' : why.replace('Needs a ', '').replace('.', ''));
@@ -2713,4 +2762,4 @@ showTitle();
 requestAnimationFrame(frame);
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // For checks: a way in from tests and the browser console.
-window.__lr = { get S() { return S; }, G, Snd, showMuster, showGear, showFolk, showDeeds, folkSpots, get WALK() { return WALK; }, pickMusic, showTree, guideTick, guideNow, draw, get camGoal() { return camGoal; }, targetBox, hud, openPop, openUnit, begin, setSpeed, setPaused, showYearEnd, showHero, showMenu, showHelp, showRoads, showScene, showCharter, closePop, fitToReach, cam, hideCard };
+window.__lr = { get S() { return S; }, G, Snd, showMuster, showGear, showFolk, showDeeds, folkSpots, get WALK() { return WALK; }, pickMusic, showTree, guideTick, guideNow, draw, get camGoal() { return camGoal; }, targetBox, hud, openPop, openUnit, begin, setSpeed, setPaused, showYearEnd, showHero, showMenu, showHelp, showRoads, showMaps, showScene, showCharter, closePop, fitToReach, cam, hideCard };
