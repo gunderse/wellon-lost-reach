@@ -755,3 +755,16 @@ body.titled .lordbtn, body.carded .lordbtn { visibility: hidden; }
   #pop.build { height: 382px; } #pop.build .opts { grid-auto-rows: 82px; }
   #pop.build .opt .why { height: 24px; line-height: 12px; }
 }
+/* The lords' painted portraits: round, like the hero portraits. */
+.lordbtn img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; object-position: 50% 15%; padding: 5px; box-sizing: border-box; }
+#card .road.lordc .med.lpt, #card .lhead .lic.lpt { border-radius: 50%; object-fit: cover; object-position: 50% 15%; background: rgba(20,12,6,.5); box-shadow: 0 0 0 2px rgba(240,195,92,.6); }
+#card .lhead .lic.lpt { width: 56px; height: 56px; }
+/* A petition at the keep: who came and what they ask, then each answer as a row. */
+#card .roads.petlist { display: grid; grid-template-columns: 1fr; gap: 6px; margin-top: 6px; }
+#card .road.petans { display: flex; flex-direction: column; align-items: flex-start; padding: 8px 12px; }
+#card .road.petans b { font-family: Nunito, sans-serif; font-weight: 800; font-size: 15px; white-space: normal; }
+#card .road.petans small { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+#card .road.petans.mine { box-shadow: inset 0 0 0 2px rgba(240,195,92,.7); }
+#card .road.petans:disabled { opacity: .55; }
+#card.petition .cbtns:empty { display: none; }
+#card .pedhead .petfig { object-fit: cover; object-position: 50% 8%; }

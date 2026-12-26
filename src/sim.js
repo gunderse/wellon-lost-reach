@@ -6,7 +6,7 @@
 // the heroes who settle them. Milestone 4: the Wither, Auger raids, the Processed, and bands.
 // Quarter names, bonuses, every hero line, band names and threat numbers are drafts for Eric.
 
-export const VERSION = '0.20.1';
+export const VERSION = '0.21.0';
 export const SAVE_KEY = 'lr-save';
 
 // The Wellon year as the game counts it, from planting to the end of winter. Month names are
@@ -1521,6 +1521,8 @@ export const LORD_ORDER = ['steward', 'marshal', 'mason', 'woodward'];
 export function newLord(name = 'Aldric', cls = 'steward', title = 'Lord') {
   return { name: String(name).slice(0, 18) || 'Aldric', title: title === 'Lady' ? 'Lady' : 'Lord', cls: LORD_CLASSES[cls] ? cls : 'steward', xp: 0, lv: 1, ready: {}, made: false, charge: 0, firebreak: 0 };
 }
+// The lord's painted portrait (pt-) or figure (fg-) for the calling, as a Lord or a Lady.
+export const lordArt = (L, kind = 'pt') => `${kind}-${L && L.title === 'Lady' ? 'lady' : 'lord'}-${(L && LORD_CLASSES[L.cls]) ? L.cls : 'steward'}`;
 export const lordName = (S) => (S.lord ? `${S.lord.title} ${S.lord.name}` : 'The lord');
 export const lordClass = (S) => LORD_CLASSES[(S.lord && S.lord.cls) || 'steward'];
 // The lord's passive gift for one kind of help, as a multiplier (1 when the calling doesn't give it).
@@ -1756,8 +1758,112 @@ function pedlarWatch(S) {
   S.scenes.push({ kind: 'pedlar', year: S.year, offers });
   note(S, 'A peddler\u2019s cart has come up the road from the west.', 'good', 'cart');
 }
+
+// ---------- petitions at the keep ----------
+// Milestone 18 (draft): once a month, in the second week, one of the folk brings the lord a petition. Each has two
+// or three answers, and one more that only a lord of the right calling can give. Answering is worth experience.
+// The petitions, answers and numbers are all drafts.
+export const PETITIONS = {
+  roof: { trade: 'hand', title: 'A roof fell in', text: 'Last night\u2019s wind took half the thatch off a cottage. The family is sleeping in the byre.', when: (S) => S.buildings.some((b) => b.kind === 'cottage' && b.work <= 0),
+    answers: [
+      { label: 'Pay to mend it', cost: { crowns: 15, timber: 10 }, mood: 3, mend: 'cottage', said: 'The cottage is mended, and the family is grateful.' },
+      { label: 'Let them mend it', mood: -3, said: 'The family patched the roof themselves. They grumble about it.' },
+      { cls: 'mason', label: 'Mend it with your own hands', mood: 6, mend: 'cottage', said: 'The lord climbed up with the thatchers. The whole Reach heard of it.' },
+    ] },
+  boundary: { trade: 'farm', title: 'A quarrel over a field', text: 'Two families both say the strip between their fields is theirs. Neither will plow it until it is settled.', when: (S) => S.buildings.filter((b) => b.kind === 'field').length >= 2,
+    answers: [
+      { label: 'Split it between them', mood: 2, said: 'Each family got half. Neither is happy, but both are plowing.' },
+      { label: 'Give it to the elder family', mood: -2, crowns: 10, said: 'The elder family paid a fee and took the strip. The younger family is sore.' },
+      { cls: 'steward', label: 'Find it in the old ledgers', mood: 5, xp: 4, said: 'The old ledgers showed the true line. Both families shook hands.' },
+    ] },
+  wedding: { trade: 'farm', title: 'A wedding', text: 'Two of the folk are to be married on Restday. They ask whether the keep might give them something to celebrate with.', when: (S) => S.people >= 14,
+    answers: [
+      { label: 'Give a cask and a feast', cost: { crowns: 10, grain: 15 }, mood: 6, said: 'The wedding went on until dawn. Spirits are high.' },
+      { label: 'Send your good wishes', mood: 1, said: 'The couple thanked the lord for the kind words.' },
+    ] },
+  stranger: { trade: 'hand', title: 'A stranger at the gate', text: 'A traveler with a pack and a good pair of hands asks to stay in the Reach.', when: (S) => beds(S) > S.people,
+    answers: [
+      { label: 'Welcome them', people: 1, said: 'The stranger has a bed and a trade now.' },
+      { label: 'Send them on west', said: 'The traveler went on down the road.' },
+    ] },
+  tithe: { trade: 'farm', title: 'A lighter tithe', text: 'The farmers say the year has been hard. They ask the keep to take less this once.', when: (S) => S.mood < 60,
+    answers: [
+      { label: 'Forgive a week\u2019s tithe', cost: { crowns: 20 }, mood: 6, said: 'The farmers kept their coin this week. They speak well of the keep.' },
+      { label: 'The tithe stands', mood: -4, said: 'The tithe was taken as usual. There is muttering in the fields.' },
+      { cls: 'steward', label: 'Let them pay in grain', grain: 25, mood: 4, said: 'The farmers paid in grain instead of coin, and the granaries are fuller for it.' },
+    ] },
+  hunt: { trade: 'hunt', title: 'Leave to hunt', text: 'Some of the folk ask leave to hunt deer in the woods beyond the dashed line.', when: (S) => S.tiles.includes('forest'),
+    answers: [
+      { label: 'Let them hunt', grain: 20, mood: 2, said: 'The hunters came back with venison for the stores.' },
+      { label: 'Keep the woods quiet', said: 'The woods were left alone.' },
+      { cls: 'woodward', label: 'Lead the hunt', grain: 40, mood: 4, xp: 4, said: 'The lord led the hunt. The stores have twice the venison.' },
+    ] },
+  smith: { trade: 'smith', title: 'A traveling smith', text: 'A smith on the road offers a cart of iron for the Reach, if the price is right.', when: (S) => S.year >= 1 && S.people >= 16,
+    answers: [
+      { label: 'Buy the iron', cost: { crowns: 40 }, ore: 12, said: 'The smith left 12 ore at the keep.' },
+      { label: 'Not today', said: 'The smith went on to the next Reach.' },
+      { cls: 'marshal', label: 'Ask for blades for the bands', cost: { crowns: 40 }, heal: true, ore: 6, said: 'The smith sharpened every band\u2019s blades and left some iron besides.' },
+    ] },
+  dance: { trade: 'hand', title: 'A dance on the green', text: 'The young folk want a dance on the green when the evenings are long.', when: (S) => [2, 3, 4].includes(monthOf(S)),
+    answers: [
+      { label: 'Allow it, with ale', cost: { grain: 10 }, mood: 4, said: 'The dance went on under the lanterns.' },
+      { label: 'Not while there is work', mood: -2, said: 'The green stayed quiet.' },
+    ] },
+  quarry: { trade: 'stone', title: 'An old wall', text: 'The quarrymen found a fallen wall from before the Reach was lost. They could cart its stone in, or leave it standing as it is.', when: (S) => S.buildings.some((b) => b.kind === 'quarry'),
+    answers: [
+      { label: 'Cart the stone in', stone: 30, said: 'The old wall\u2019s stone is in the yard.' },
+      { label: 'Leave it standing', mood: 2, said: 'The old wall stands. The folk like that something old is left.' },
+      { cls: 'mason', label: 'Cut it properly', stone: 55, said: 'Cut by a master, the old wall gave more good stone.' },
+    ] },
+};
+export const PETITION_ORDER = Object.keys(PETITIONS);
+export function petitionAnswers(S, id) {
+  const P = PETITIONS[id]; if (!P) return [];
+  return P.answers.map((a, i) => ({ ...a, i, mine: !a.cls || (S.lord && S.lord.cls === a.cls) })).filter((a) => a.mine);
+}
+export function petitionWhyNot(S, id, i) {
+  const a = PETITIONS[id] && PETITIONS[id].answers[i];
+  if (!a) return 'No such answer.';
+  if (a.cls && (!S.lord || S.lord.cls !== a.cls)) return `Only a ${LORD_CLASSES[a.cls].name.toLowerCase()} can.`;
+  const c = a.cost || {};
+  if (S.crowns < (c.crowns || 0) || S.timber < (c.timber || 0) || (S.stone || 0) < (c.stone || 0) || S.grain < (c.grain || 0)) return 'Not enough in the stores.';
+  return '';
+}
+export function petitionAnswer(S, id, i) {
+  if (petitionWhyNot(S, id, i)) return false;
+  const a = PETITIONS[id].answers[i], c = a.cost || {};
+  S.crowns -= c.crowns || 0; S.timber -= c.timber || 0; S.stone = (S.stone || 0) - (c.stone || 0); S.grain -= c.grain || 0;
+  if (a.crowns) S.crowns += a.crowns;
+  if (a.grain) S.grain = Math.min(store(S) || S.grain + a.grain, S.grain + a.grain);
+  if (a.stone) S.stone = (S.stone || 0) + a.stone;
+  if (a.ore) S.ore = (S.ore || 0) + a.ore;
+  if (a.mood) S.mood = Math.max(0, Math.min(100, S.mood + a.mood));
+  if (a.people && beds(S) > S.people) { S.people += a.people; S.totals.arrived += a.people; }
+  if (a.heal) for (const b of S.bands) b.hp = 100;
+  if (a.mend) { const b = S.buildings.filter((o) => o.kind === a.mend && o.work <= 0).sort((x, y) => x.cond - y.cond)[0]; if (b) { b.cond = 100; b.burnt = false; } }
+  note(S, a.said, a.mood < 0 ? 'info' : 'good', a.mood < 0 ? 'sad' : 'coin');
+  S.totals.petitions = (S.totals.petitions || 0) + 1;
+  lordXp(S, 4 + (a.xp || 0));
+  return true;
+}
+function petitionWatch(S) {
+  if (!S.lord || !S.lord.made || S.people < 10 || S.phase !== 'play') return;
+  const m = monthOf(S), dm = S.day % DAYS_PER_MONTH;
+  const key = S.year * 12 + m;
+  if (dm < 7 || S.petitionAt === key || (S.scenes || []).some((x) => x.kind === 'petition')) return;
+  if (!S.petitionsSeen || S.petitionsSeen.year !== S.year) S.petitionsSeen = { year: S.year, ids: [] };
+  const pool = PETITION_ORDER.filter((id) => !S.petitionsSeen.ids.includes(id) && PETITIONS[id].when(S));
+  if (!pool.length) return;
+  const r = rng(S.seed * 71 + key * 13);
+  const id = pool[Math.floor(r() * pool.length)];
+  S.petitionAt = key; S.petitionsSeen.ids.push(id);
+  const folk = (S.folk || []).filter((p) => !p.band);
+  const who = folk.length ? folk[Math.floor(r() * folk.length)].name : 'One of the folk';
+  S.scenes.push({ kind: 'petition', id, who, year: S.year });
+}
 function weeklyWonders(S) {
   pedlarWatch(S);
+  petitionWatch(S);
   if (!S.seen.bridge && bridgeBuilt(S) && S.tiles.includes('ford')) { S.seen.bridge = true; note(S, 'The woodcutters have put a timber bridge over the ford. Bands walk worn paths a quarter faster too.', 'good', 'built'); }
   firesWeekly(S);
   if (monthOf(S) === 0 || S.day < 7 || Object.keys(S.heroes).some((h) => !S.tasks[h] || S.tasks[h].year !== S.year)) offerTasks(S);
@@ -1786,7 +1892,7 @@ export function restore(text) {
     if (!Array.isArray(S.relics)) S.relics = []; S.relics = S.relics.filter((r) => RELICS[r]);
     if (!S.tasks || typeof S.tasks !== 'object') S.tasks = {};
     if (S.star && !Number.isFinite(S.star.x)) S.star = null; if (S.star === undefined) S.star = null;
-    for (const k of ['starIron', 'fairYear', 'fairWeeks', 'papers', 'pedlarYear', 'seedYear', 'floodYear']) if (!Number.isFinite(S[k])) S[k] = 0;
+    for (const k of ['starIron', 'fairYear', 'fairWeeks', 'papers', 'pedlarYear', 'seedYear', 'floodYear', 'petitionAt']) if (!Number.isFinite(S[k])) S[k] = 0;
     if (!MAPS[S.map]) S.map = 'vale';
     if (!S.lord || typeof S.lord !== 'object' || !LORD_CLASSES[S.lord.cls]) S.lord = lordFor(S);
     else { const d = newLord(); for (const k of Object.keys(d)) if (S.lord[k] == null) S.lord[k] = d[k]; }

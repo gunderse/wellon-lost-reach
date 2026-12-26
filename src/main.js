@@ -1370,6 +1370,11 @@ function draw() {
   if (S.pedlarYear === S.year && G.monthOf(S) === 1) { const fx = (k.x + 3.2) * TILE, fy = (k.y + 1.6) * TILE; props.push({ x: fx, foot: fy, fn: (c, mm) => pieceW(c, 'lr-pedlar', fx, fy, TILE * 1.1, mm) }); }
   if (S.bands.some((b) => b.train <= 0 && !b.goal && b.tx == null && Math.hypot(b.x - k.x - 1, b.y - k.y - 2.2) < 1.5)) { const fx = (k.x - 0.25) * TILE, fy = (k.y + 2.55) * TILE; props.push({ x: fx, foot: fy, fn: (c, mm) => pieceW(c, 'lr-campfire', fx, fy, TILE * 0.42, mm) }); }
   if ((m === 9 || m === 10) && S.people >= 8) { const sx = (k.x + 2.7) * TILE, sy = (k.y + 2.9) * TILE; if (!G.buildingAt(S, k.x + 2, k.y + 2)) props.push({ x: sx, foot: sy, fn: (c, mm) => pieceW(c, 'lr-snowman', sx, sy, TILE * 0.3, mm) }); }
+  if (S.lord && S.lord.made) {
+    const b0 = G.lordCharging(S) && S.bands[0];
+    const [lx, ly] = b0 ? bandXY(b0).map((v, i) => v + (i ? 4 : 16)) : [(k.x + 1.75) * TILE, (k.y + 2.35) * TILE];
+    props.push({ x: lx, foot: ly, fn: (c, mm) => { shadow(c, lx, ly, 5, 1.6); piece(c, G.lordArt(S.lord, 'fg'), lx, ly + 1, 25, mm); } });
+  }
   cartProps(props, m);
   skyProps(props, m);
   if (S.fairWeeks > 0) { const fx = (k.x - 0.6) * TILE, fy = (k.y + 2.6) * TILE; props.push({ x: fx, foot: fy, fn: (c, mm) => pieceW(c, 'lr-fair', fx, fy, TILE * 1.25, mm) }); }
@@ -1422,7 +1427,7 @@ for (const n of ['hs-pine', 'hs-pine2', 'fx-pebbles', 'fx-tuft', 'fg-militia', '
   'lr-mine', 'lr-mine2', 'lr-mine3', 'lr-fair', 'ic-ore', 'ic-stariron', 'ic-deed', 'ic-papers', 'ic-master', 'ic-starblade',
   ...['horn', 'plough', 'level', 'charter', 'lamp', 'bell'].map((k) => 'ic-relic-' + k),
   'lr-pedlar', 'pt-pedlar', 'lr-map-vale', 'lr-map-ridge', 'lr-map-shore', 'ic-seed', 'ic-tonic', 'lr-eyrie-sea', 'lr-boat', 'lr-surf', 'lr-dune', 'lr-crag', 'ic-map', 'lr-tower', 'lr-purse', 'lr-beacon',
-  'lr-tower2', 'lr-tower3', 'lr-fd-snow', 'lr-gr-sea', 'lr-gr-river', 'lr-gr-sand', 'lr-ford', 'fg-archer', 'fx-gulls', 'lr-fishhut', 'lr-campfire', 'fx-mist', 'lr-gr-snow', 'fx-arrows', 'lr-haycart', 'lr-scarecrow', 'lr-fold', 'lr-pasture', 'lr-dairy', 'fg-lambs', 'fg-t-shepherd', 'lr-haystack', 'lr-woolbales', 'ic-wool', 'ic-milk', 'lr-burnt2', 'fg-cart-grain', 'fg-cart-timber', 'fg-cart-stone', 'fg-wolves', 'fg-wolf-run', 'lr-hives', 'lr-oak-spring', 'lr-oak-summer', 'lr-oak-autumn', 'lr-oak-winter', 'fg-deer', 'fg-sheep', 'fg-cows', 'fg-chickens', 'fg-dog', 'fg-bucket', 'fx-flowers', 'fx-leaves', 'fx-puddle', 'lr-snowman', 'lr-woodpile', 'lr-washing',
+  'lr-tower2', 'lr-tower3', 'lr-fd-snow', 'lr-gr-sea', 'lr-gr-river', 'lr-gr-sand', 'lr-ford', 'fg-archer', 'fx-gulls', 'lr-fishhut', 'lr-campfire', 'fx-mist', 'lr-gr-snow', 'fx-arrows', 'lr-haycart', 'lr-scarecrow', ...['steward', 'marshal', 'mason', 'woodward'].flatMap((c) => ['lord', 'lady'].flatMap((t) => [`pt-${t}-${c}`, `fg-${t}-${c}`])), 'lr-fold', 'lr-pasture', 'lr-dairy', 'fg-lambs', 'fg-t-shepherd', 'lr-haystack', 'lr-woolbales', 'ic-wool', 'ic-milk', 'lr-burnt2', 'fg-cart-grain', 'fg-cart-timber', 'fg-cart-stone', 'fg-wolves', 'fg-wolf-run', 'lr-hives', 'lr-oak-spring', 'lr-oak-summer', 'lr-oak-autumn', 'lr-oak-winter', 'fg-deer', 'fg-sheep', 'fg-cows', 'fg-chickens', 'fg-dog', 'fg-bucket', 'fx-flowers', 'fx-leaves', 'fx-puddle', 'lr-snowman', 'lr-woodpile', 'lr-washing',
   'lr-smokehouse', 'lr-wharf', 'fg-t-fish', 'ic-fish', 'lr-well', 'fx-flames', 'fx-smoke', 'lr-burnt', 'lr-gr-flood', 'lr-gr-autumn', 'lr-gr-ice', 'fx-rain', 'fx-snowfall', 'lr-gr-path', 'lr-bridge', 'lr-signpost']) { const im = new Image(); im.src = `art/${n}.webp`; im.onload = artLoaded; ART[n] = im; }
 // once every painted piece is in, the side panel's icons are drawn again with them
 let artLeft = 0, rosterTimer = 0;
@@ -2546,6 +2551,25 @@ function ouldeon() { const fig = el('div', 'hcard'); const im = document.createE
 function showScene(sc) {
   const b = el('div', 'cbtns');
   const next = () => { S.scenes.shift(); save(); hideCard(); hud(); };
+  if (sc.kind === 'petition') {
+    const P = G.PETITIONS[sc.id];
+    if (!P) { next(); return; }
+    for (const an of G.petitionAnswers(S, sc.id)) {
+      const why = G.petitionWhyNot(S, sc.id, an.i);
+      const o = el('button', 'road petans' + (an.cls ? ' mine' : ''));
+      const c = an.cost ? costLine({ crowns: an.cost.crowns || 0, timber: an.cost.timber || 0, stone: an.cost.stone || 0 }, true) : null;
+      o.append(el('b', null, an.label));
+      const sub = el('small'); if (an.cls) sub.append(`${G.LORD_CLASSES[an.cls].name} only`); if (c && (an.cost.crowns || an.cost.timber || an.cost.stone)) { if (an.cls) sub.append(' \u00b7 '); sub.append(c); } if (an.cost && an.cost.grain) sub.append(`${sub.childNodes.length ? ' \u00b7 ' : ''}${an.cost.grain} grain`); if (why) sub.append(`${sub.childNodes.length ? ' \u00b7 ' : ''}${why}`);
+      if (sub.childNodes.length) o.append(sub);
+      o.disabled = !!why;
+      o.addEventListener('click', () => { if (G.petitionAnswer(S, sc.id, an.i)) { Snd.play('tap'); readLog(); next(); } });
+      b.append(o);
+    }
+    const who = el('div', 'pedhead'); who.append(artImg('fg-t-' + (P.trade || 'hand'), 'pedpt petfig'), el('p', 'hq', P.text));
+    showCard([el('div', 'kick', `${sc.who} comes to the keep`), el('h2', null, P.title), who, rule(), el('div', 'roads petlist', null), b], false, 'wide petition');
+    const list = card.querySelector('.petlist'); for (const o of [...b.querySelectorAll('.petans')]) list.append(o);
+    return;
+  }
   if (sc.kind === 'title') {
     const T = G.TITLES[sc.title];
     b.append(btn('big', 'Thank you, Ouldeon', next));
@@ -2696,7 +2720,7 @@ function showLordMaker() {
   const list = el('div', 'roads lords');
   for (const k of G.LORD_ORDER) {
     const C = G.LORD_CLASSES[k], o = el('button', 'road lordc' + (D.cls === k ? ' on' : ''));
-    o.append(artImg(C.icon, 'med'), el('b', null, C.name), el('small', null, C.blurb));
+    o.append(artImg(G.lordArt({ title: D.title, cls: k }), 'med lpt'), el('b', null, C.name), el('small', null, C.blurb));
     o.addEventListener('click', () => { D.cls = k; Snd.play('tap'); showLordMaker(); });
     list.append(o);
   }
@@ -2713,7 +2737,7 @@ function showLordMaker() {
 function lordUi() {
   const lb = $('lordbtn'); if (!lb || !S || !S.lord) return;
   const C = G.lordClass(S);
-  const im = lb.querySelector('img'); if (im.getAttribute('src') !== `art/${C.icon}.webp`) im.src = `art/${C.icon}.webp`;
+  const want = `art/${G.lordArt(S.lord)}.webp`; const im = lb.querySelector('img'); if (im.getAttribute('src') !== want) im.src = want; void C;
   lb.querySelector('b').textContent = S.lord.lv;
   lb.classList.toggle('ready', G.lordDeeds(S).some((d) => !d.locked && !G.lordDeedWhyNot(S, d.id)));
   lb.setAttribute('aria-label', `${G.lordName(S)}, level ${S.lord.lv}`);
@@ -2725,7 +2749,7 @@ function showLord() {
   const next = G.LORD_XP[L.lv];
   const bar = el('div', 'xpbar'); const fill = el('i'); fill.style.width = next ? `${Math.round(100 * (L.xp - G.LORD_XP[L.lv - 1]) / (next - G.LORD_XP[L.lv - 1]))}%` : '100%'; bar.append(fill);
   const info = el('div', 'linfo'); info.append(el('b', null, `${C.name}, level ${L.lv}`), bar, el('small', null, next ? `${Math.max(0, next - Math.round(L.xp))} to level ${L.lv + 1}` : 'The highest level'));
-  head.append(artImg(C.icon, 'lic'), info);
+  head.append(artImg(G.lordArt(L), 'lic lpt'), info);
   const gift = el('p', 'lgift'); gift.append(el('b', null, 'Always: '), C.giftText(G.lordGiftPct(S)) + '.');
   const list = el('div', 'tree ldeeds');
   for (const d of G.lordDeeds(S)) {
