@@ -20,6 +20,10 @@ try {
   fxOnF = localStorage.getItem('lr-fx') !== 'off';
   voiceOnF = localStorage.getItem('lr-voice') !== 'off';
 } catch { /* private mode */ }
+// How loud each part is, 0 to 1, on top of the fixed balance that keeps music under the effects.
+const vol = { music: 1, fx: 1, world: 0.8 };
+try { const v = JSON.parse(localStorage.getItem('lr-vol') || '{}'); for (const k of Object.keys(vol)) if (Number.isFinite(v[k])) vol[k] = Math.max(0, Math.min(1, v[k])); } catch { /* private mode */ }
+const WORLD_GAIN = 0.5;
 
 // ---------- music ----------
 export const TRACKS = {
@@ -37,7 +41,7 @@ const BATTLE = new Set(['raid', 'assault']);
 const els = {}; // one player per file, so a track picks up where it left off
 let track = null; // { name, el }
 let duck = 1, duckKind = null, voiceBack = null;
-const level = () => (musicOnF ? MUSIC_GAIN * duck : 0);
+const level = () => (musicOnF ? MUSIC_GAIN * vol.music * duck : 0);
 const fades = new WeakMap();
 function fade(el, from, to, ms, done) {
   const t0 = Date.now(), id = {};
@@ -78,6 +82,7 @@ export function setDuck(kind) {
   if (k === duck) return;
   duck = k;
   if (track) fade(track.el, track.el.volume, level(), kind ? 350 : 900);
+  worldLevel(kind ? 0.4 : 1);
 }
 
 // ---------- start, pause, the tab out of sight ----------
@@ -88,7 +93,7 @@ function ensure() {
   try {
     ctx = new AC();
     master = ctx.createGain();
-    master.gain.value = fxOnF ? FX_GAIN : 0;
+    master.gain.value = fxOnF ? FX_GAIN * vol.fx : 0;
     master.connect(ctx.destination);
     // a little room under everything, so the sounds don't feel boxed in
     const send = ctx.createGain(), dl = ctx.createDelay(0.5), fb = ctx.createGain(), damp = ctx.createBiquadFilter();
@@ -125,7 +130,7 @@ export function toggleMusic() {
   if (track) { if (!stopped()) playEl(track.el); fade(track.el, track.el.volume, level(), 500); }
   return musicOnF;
 }
-export function toggleFx() { fxOnF = !fxOnF; keep('lr-fx', fxOnF); if (master) master.gain.value = fxOnF ? FX_GAIN : 0; if (fxOnF) play('tap'); return fxOnF; }
+export function toggleFx() { fxOnF = !fxOnF; keep('lr-fx', fxOnF); if (master) master.gain.value = fxOnF ? FX_GAIN * vol.fx : 0; worldLevel(); if (fxOnF) play('tap'); return fxOnF; }
 export function toggleVoices() { voiceOnF = !voiceOnF; keep('lr-voice', voiceOnF); if (!voiceOnF) stopVoice(); return voiceOnF; }
 
 // ---------- voices ----------
@@ -156,6 +161,69 @@ export function stopVoice() {
 export const speaking = () => !!voiceEl;
 
 // ---------- sound effects ----------
+// ---------- volume ----------
+export const volume = (k) => vol[k];
+export function setVolume(k, v) {
+  if (!(k in vol)) return;
+  vol[k] = Math.max(0, Math.min(1, v));
+  try { localStorage.setItem('lr-vol', JSON.stringify(vol)); } catch { /* private mode */ }
+  if (k === 'music' && track) fade(track.el, track.el.volume, level(), 150);
+  if (k === 'fx' && master) master.gain.value = fxOnF ? FX_GAIN * vol.fx : 0;
+  if (k === 'world') worldLevel();
+}
+
+// ---------- the world: wind, birds and the sea, quietly under everything ----------
+// The game tells it what the land is like; it keeps a wind bed, a surf swell on the shore, and birdsong
+// in spring and summer days. Effects off or the world slider at nothing silences it.
+let world = null, worldWant = { wind: 0.3, surf: 0, birds: 0, night: false }, worldDuck = 1, birdTimer = null;
+function loopNoise(sec) {
+  const n = Math.floor(ctx.sampleRate * sec), buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
+  let b = 0; for (let i = 0; i < n; i++) { b = 0.985 * b + 0.15 * (Math.random() * 2 - 1); d[i] = b; } // brown-ish, soft
+  for (let i = 0; i < 2000; i++) { const k = i / 2000; d[i] *= k; d[n - 1 - i] *= k; } // no click at the seam
+  const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; return src;
+}
+function buildWorld() {
+  if (world || !ensure()) return;
+  try {
+    const out = ctx.createGain(); out.gain.value = 0; out.connect(ctx.destination);
+    const wind = loopNoise(6.3), wf = ctx.createBiquadFilter(), wg = ctx.createGain();
+    wf.type = 'bandpass'; wf.frequency.value = 480; wf.Q.value = 0.6; wg.gain.value = 0;
+    wind.connect(wf); wf.connect(wg); wg.connect(out); wind.start();
+    // the wind's gusts: a slow wobble on its filter
+    const lfo = ctx.createOscillator(), lg = ctx.createGain(); lfo.frequency.value = 0.07; lg.gain.value = 180; lfo.connect(lg); lg.connect(wf.frequency); lfo.start();
+    const surf = loopNoise(7.7), sf = ctx.createBiquadFilter(), sg = ctx.createGain(), swell = ctx.createGain();
+    sf.type = 'lowpass'; sf.frequency.value = 700; sg.gain.value = 0; swell.gain.value = 0.6;
+    surf.connect(sf); sf.connect(swell); swell.connect(sg); sg.connect(out); surf.start();
+    const sl = ctx.createOscillator(), slg = ctx.createGain(); sl.frequency.value = 0.12; slg.gain.value = 0.4; sl.connect(slg); slg.connect(swell.gain); sl.start();
+    world = { out, wg, sg };
+  } catch { world = null; }
+}
+function worldLevel(d) {
+  if (d != null) worldDuck = d;
+  if (!world) return;
+  const t = ctx.currentTime, on = fxOnF ? WORLD_GAIN * vol.world * worldDuck : 0;
+  world.out.gain.setTargetAtTime(on, t, 0.6);
+  world.wg.gain.setTargetAtTime(0.5 * worldWant.wind, t, 1.5);
+  world.sg.gain.setTargetAtTime(0.7 * worldWant.surf, t, 1.5);
+}
+function chirp() {
+  if (!world || !fxOnF || stopped() || !worldWant.birds || vol.world <= 0) return;
+  const t0 = ctx.currentTime, base = 2200 + Math.random() * 1600, n = 2 + Math.floor(Math.random() * 4);
+  for (let i = 0; i < n; i++) {
+    const o = ctx.createOscillator(), g = ctx.createGain(), at = t0 + i * (0.09 + Math.random() * 0.05);
+    o.type = 'sine'; o.frequency.setValueAtTime(base * (0.9 + Math.random() * 0.2), at); o.frequency.exponentialRampToValueAtTime(base * (1.2 + Math.random() * 0.3), at + 0.06);
+    g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(0.05 * worldWant.birds, at + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.08);
+    o.connect(g); g.connect(world.out); o.start(at); o.stop(at + 0.1);
+  }
+}
+// wind 0..1, surf 0..1, birds 0..1. Called every few seconds by the game.
+export function setWorld(w) {
+  worldWant = { ...worldWant, ...w };
+  if (!ctx || ctx.state !== 'running') return;
+  buildWorld(); worldLevel();
+  if (!birdTimer) { const next = () => { birdTimer = setTimeout(() => { chirp(); next(); }, 1800 + Math.random() * 5200); }; next(); }
+}
+
 function tone({ type = 'triangle', f = 440, to = null, at = 0, len = 0.15, vol = 0.3, cut = 3000, q = 0.7 }) {
   const t0 = ctx.currentTime + at;
   const o = ctx.createOscillator(), g = ctx.createGain(), lp = ctx.createBiquadFilter();
@@ -212,6 +280,10 @@ const SOUNDS = {
   creak: { gap: 1.5, play: () => { tone({ type: 'sawtooth', f: 140, to: 120, len: 0.4, vol: 0.05, cut: 500 }); noise({ at: 0.3, len: 0.15, vol: 0.12, cut: 400 }); } },
   wither: { gap: 2, play: () => { tone({ type: 'sine', f: 110, to: 82, len: 1.2, vol: 0.18, cut: 400 }); noise({ len: 1, vol: 0.06, hi: 500 }); } },
   lost: { gap: 2, play: () => chord([294, 262, 220, 196], 0.28, 0.6, 0.14) },
+  bow: { gap: 0.25, play: () => { tone({ type: 'triangle', f: 180, to: 120, len: 0.09, vol: 0.12, cut: 1200 }); noise({ at: 0.02, len: 0.16, vol: 0.08, hi: 2600 }); noise({ at: 0.2, len: 0.05, vol: 0.12, cut: 500 }); } },
+  cart: { gap: 2, play: () => { [0, 0.22, 0.44].forEach((at) => tone({ type: 'sawtooth', f: 150, to: 125, len: 0.18, vol: 0.035, cut: 500, at })); bell(1175, 0.5, 0.06, 0.9); bell(1397, 0.7, 0.05, 0.9); } },
+  beacon: { gap: 1, play: () => { noise({ len: 0.9, vol: 0.16, cut: 900 }); noise({ at: 0.1, len: 0.5, vol: 0.08, hi: 2200 }); bell(784, 0.35, 0.05, 1.2); } },
+  page: { gap: 0.12, play: () => noise({ len: 0.09, vol: 0.07, hi: 3800 }) },
 };
 const lastAt = {};
 export function play(name) {

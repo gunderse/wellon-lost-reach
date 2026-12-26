@@ -6,7 +6,7 @@
 // the heroes who settle them. Milestone 4: the Wither, Auger raids, the Processed, and bands.
 // Quarter names, bonuses, every hero line, band names and threat numbers are drafts for Eric.
 
-export const VERSION = '0.15.0';
+export const VERSION = '0.16.0';
 export const SAVE_KEY = 'lr-save';
 
 // The Wellon year as the game counts it, from planting to the end of winter. Month names are
@@ -243,9 +243,9 @@ const fbm = (x, y, seed) => (noise(x, y, seed) * 0.6 + noise(x * 2.1, y * 2.1, s
 
 // Three kinds of Reach to settle. Names, numbers and blurbs are drafts.
 export const MAPS = {
-  vale: { name: 'The Green Vale', blurb: 'Good grass, a river and woods close by. The gentlest start.', rock: 0.68, hill: 0.58, forest: 0.56, holds: 2, eyries: 2, wither: 1, coast: false },
-  ridge: { name: 'The High Ridge', blurb: 'Hills and rock all round. Little farmland, a quarter more ore and three old holds.', rock: 0.64, hill: 0.52, forest: 0.6, holds: 3, eyries: 2, wither: 0.8, coast: false, ore: 1.25 },
-  shore: { name: 'The Grey Shore', blurb: 'The sea along the south. Docks trade a third more, but three Auger eyries.', rock: 0.7, hill: 0.6, forest: 0.56, holds: 2, eyries: 3, wither: 1.1, coast: true, sea: 1.3 },
+  vale: { name: 'The Green Vale', blurb: 'Good grass, a river and woods close by. The gentlest start.', rock: 0.68, hill: 0.58, forest: 0.56, holds: 2, eyries: 2, wither: 1, coast: false, towers: 2 },
+  ridge: { name: 'The High Ridge', blurb: 'Hills and rock all round. Little farmland, a quarter more ore and three old holds.', rock: 0.64, hill: 0.52, forest: 0.6, holds: 3, eyries: 2, wither: 0.8, coast: false, ore: 1.25, towers: 3 },
+  shore: { name: 'The Grey Shore', blurb: 'The sea along the south. Docks trade a third more, but three Auger eyries.', rock: 0.7, hill: 0.6, forest: 0.56, holds: 2, eyries: 3, wither: 1.1, coast: true, sea: 1.3, towers: 2 },
 };
 export const MAP_ORDER = ['vale', 'ridge', 'shore'];
 export const mapOf = (S) => MAPS[S.map] || MAPS.vale;
@@ -320,6 +320,7 @@ export function newGame({ seed = 1 + Math.floor(Math.random() * 1e6), map = 'val
   place(S, 'keep', keep.x, keep.y, 0, true);
   setupThreats(S);
   setupHolds(S);
+  setupTowers(S);
   syncFolk(S);
   S.yearStart = yearMark(S);
   return S;
@@ -402,7 +403,7 @@ export function whyNot(S, kind, x, y) {
   const def = BUILDINGS[kind];
   const t = tileAt(S, x, y);
   if (!t) return 'Off the map.';
-  if (buildingAt(S, x, y)) return 'Something stands here already.';
+  if (buildingAt(S, x, y) || towerAt(S, x, y)) return 'Something stands here already.';
   if (!inReach(S, x, y)) return 'Outside the Reach. It grows as more folk settle.';
   if (!def.on.includes(t)) return kind === 'field' ? 'Fields need open grass.' : `Can't build on ${TERRAIN[t].name.toLowerCase()}.`;
   if (def.unique && S.buildings.some((b) => b.kind === kind)) return def.quarter ? `${HEROES[def.hero].name} has settled already.` : `The Reach already has a ${def.name.toLowerCase()}.`;
@@ -532,7 +533,7 @@ export function moodTarget(S) {
   if (free >= 4) m += 4;
   if (S.starvedWeeks > 0) m -= 25;
   if (S.feastWeeks > 0) m += 10;
-  m += trade(S).mood + bonus(S, 'song') + bonus(S, 'mood') + relicBonus(S, 'mood') + (S.fairWeeks > 0 ? 8 : 0);
+  m += Math.min(2, towersFixed(S)) * TOWER.mood + trade(S).mood + bonus(S, 'song') + bonus(S, 'mood') + relicBonus(S, 'mood') + (S.fairWeeks > 0 ? 8 : 0);
   // Grey-eyed wanderers inside the Reach unsettle folk, and so does the Wither on their doorsteps.
   if ((S.foes || []).some((f) => f.kind === 'processed' && inReach(S, Math.round(f.x), Math.round(f.y)))) m -= 8;
   const grey = S.buildings.filter((b) => withered(S, b.x, b.y)).length;
@@ -957,6 +958,50 @@ export const RELIC_ORDER = ['horn', 'plough', 'level', 'charter', 'lamp', 'bell'
 export const relicBonus = (S, key) => (S.relics || []).reduce((a, r) => a + (RELICS[r] && RELICS[r].key === key ? RELICS[r].v : 0), 0);
 export const holdsLeft = (S) => (S.holds || []).filter((h) => !h.cleared).length;
 export const holdPower = (S) => HOLD.base + HOLD.perYear * (S.year - 1);
+// Old watchtowers stand in ruins round the Reach. Repaired, the watch sees flocks coming from far off,
+// looses arrows at Augers that pass close, and folk sleep easier. They never shoot the grey wanderers,
+// who can still be brought back. Numbers and wording are drafts.
+export const TOWER = { cost: { crowns: 30, timber: 40, stone: 60 }, range: 3, hit: 0.45, see: 7, mood: 2 };
+export function setupTowers(S) {
+  const r = rng(S.seed * 71 + 5), k = keepOf(S), spots = [];
+  for (let y = 1; y < MAP_H - 1; y++) for (let x = 1; x < MAP_W - 1; x++) {
+    const t = tileAt(S, x, y), d = Math.hypot(x - k.x, y - k.y);
+    if ((t === 'hill' || t === 'grass') && d >= 5 && d <= 10 && !buildingAt(S, x, y) && !withered(S, x, y)
+      && !(S.holds || []).some((h) => Math.hypot(h.x - x, h.y - y) < 3) && !(S.eyries || []).some((e) => Math.hypot(e.x - x, e.y - y) < 3)) spots.push([x, y, t === 'hill' ? 1 : 0]);
+  }
+  S.towers = [];
+  for (let i = 0; i < (mapOf(S).towers || 2) && spots.length; i++) {
+    let j = Math.floor(r() * spots.length);
+    for (let tries = 0; tries < 40 && (S.towers.some((o) => Math.hypot(o.x - spots[j][0], o.y - spots[j][1]) < 6) || (!spots[j][2] && tries < 20)); tries++) j = Math.floor(r() * spots.length);
+    const [x, y] = spots.splice(j, 1)[0];
+    S.towers.push({ id: S.unitId++, x, y, fixed: false });
+  }
+}
+export const towerAt = (S, x, y) => (S.towers || []).find((t) => t.x === x && t.y === y);
+export const towersFixed = (S) => (S.towers || []).filter((t) => t.fixed).length;
+export function towerWhyNot(S, t) {
+  if (!t || t.fixed) return 'The watch is already kept here.';
+  if (!inReach(S, t.x, t.y)) return 'Outside the Reach. It grows as more folk settle.';
+  if (!canAfford(S, TOWER.cost)) return 'Not enough in the stores.';
+  return null;
+}
+export function repairTower(S, t) {
+  if (towerWhyNot(S, t)) return false;
+  pay(S, TOWER.cost); t.fixed = true; t.day = S.day; t.year = S.year;
+  S.totals.towers = (S.totals.towers || 0) + 1;
+  note(S, 'The old watchtower stands again, its beacon lit. The watch will see flocks coming from far off.', 'good', 'beacon');
+  return true;
+}
+function towerShots(S, r) {
+  for (const t of S.towers || []) {
+    if (!t.fixed) continue;
+    for (const f of [...S.foes]) {
+      if (f.kind !== 'augers' || Math.hypot(t.x + 0.5 - f.x, t.y + 0.5 - f.y) > TOWER.range || r() > TOWER.hit) continue;
+      f.n -= 1; t.shot = (t.shot || 0) + 1; S.totals.shot = (S.totals.shot || 0) + 1;
+      if (f.n <= 0) { S.foes = S.foes.filter((o) => o !== f); note(S, 'The watch on the old tower brought down the last of an Auger flock.', 'good', 'eyrie'); }
+    }
+  }
+}
 export function setupHolds(S) {
   const r = rng(S.seed * 53 + 11);
   const k = keepOf(S);
@@ -996,7 +1041,7 @@ function setupThreats(S) {
   S.raidIn = 7 * 22; // the first flock comes at harvest in year one
 }
 // A flock or wanderers are seen once near the Reach, or from the start with The Fox on the rooftops.
-export const seenFoe = (S, f) => { if (bonus(S, 'watch') > 0) return true; const k = keepOf(S); return Math.hypot(f.x - k.x - 1, f.y - k.y - 1) <= reachRadius(S) + 4; };
+export const seenFoe = (S, f) => { if (bonus(S, 'watch') > 0) return true; if ((S.towers || []).some((t) => t.fixed && Math.hypot(t.x - f.x, t.y - f.y) <= TOWER.see)) return true; const k = keepOf(S); return Math.hypot(f.x - k.x - 1, f.y - k.y - 1) <= reachRadius(S) + 4; };
 export const inForest = (S, x, y) => liveForest(S, Math.round(x), Math.round(y)) || (tileAt(S, Math.round(x), Math.round(y)) === 'forest' && !withered(S, Math.round(x), Math.round(y)));
 // What each band is made of: the folk mustered from one kind of work bring that work's skills. All drafts.
 // vs: strength against Augers, grey wanderers, an eyrie or an old hold; forest: more among trees; speed; heal: health back each day.
@@ -1236,6 +1281,7 @@ function unitsDaily(S) {
       }
     }
   }
+  if ((S.towers || []).some((t) => t.fixed) && S.foes.length) towerShots(S, rng(S.seed * 3 + S.year * 977 + S.day * 7));
   for (const f of S.foes) {
     f.ox = f.x; f.oy = f.y;
     const tgt = f.kind === 'augers' ? S.buildings.find((o) => o.id === f.target) || k : k;
@@ -1433,7 +1479,7 @@ function pedlarWatch(S) {
   const r = rng(S.seed * 61 + S.year * 17), pool = PEDLAR_ORDER.slice(), offers = [];
   while (offers.length < 3 && pool.length) offers.push(pool.splice(Math.floor(r() * pool.length), 1)[0]);
   S.scenes.push({ kind: 'pedlar', year: S.year, offers });
-  note(S, 'A pedlar\u2019s cart has come up the road from the west.', 'good', 'coin');
+  note(S, 'A pedlar\u2019s cart has come up the road from the west.', 'good', 'cart');
 }
 function weeklyWonders(S) {
   pedlarWatch(S);
@@ -1477,6 +1523,7 @@ export function restore(text) {
     if (!Number.isFinite(S.unitId)) S.unitId = 1;
     if (!S.eyries.length && !S.wither.length) setupThreats(S);
     if (!Array.isArray(S.holds)) setupHolds(S);
+    if (!Array.isArray(S.towers)) setupTowers(S);
     for (const h of S.holds) if (!RELICS[h.relic]) { const left = RELIC_ORDER.filter((k) => !S.holds.some((o) => o.relic === k)); h.relic = left[h.id % left.length]; }
     if (!ROADS[S.road]) S.road = null;
     if (!Number.isInteger(S.title) || !TITLES[S.title]) S.title = 0;
