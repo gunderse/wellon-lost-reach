@@ -6,7 +6,7 @@
 // the heroes who settle them. Milestone 4: the Wither, Auger raids, the Processed, and bands.
 // Quarter names, bonuses, every hero line, band names and threat numbers are drafts for Eric.
 
-export const VERSION = '0.20.0';
+export const VERSION = '0.20.1';
 export const SAVE_KEY = 'lr-save';
 
 // The Wellon year as the game counts it, from planting to the end of winter. Month names are
@@ -1717,9 +1717,9 @@ function harvestFair(S) {
   S.scenes.push({ kind: 'fair', year: S.year, winners });
   note(S, `The harvest fair: ${winners.length ? `${winners.length} trades showed their best` : 'games and dancing on the green'}. Folk are gladder for a month.`, 'good', 'feast');
 }
-// A pedlar's cart comes up the road each Greenrise with three offers. Wares and prices are drafts.
+// A peddler's cart comes up the road each Greenrise with three offers. Wares and prices are drafts.
 export const PEDLAR = {
-  grain: { name: 'Sell grain', text: 'The pedlar buys 100 grain for 60 crowns.', give: { grain: 100 }, get: { crowns: 60 }, need: 250 },
+  grain: { name: 'Sell grain', text: 'The peddler buys 100 grain for 60 crowns.', give: { grain: 100 }, get: { crowns: 60 }, need: 250 },
   ore: { name: 'Iron ore', text: '16 ore from a mine in the west.', cost: { crowns: 80 }, get: { ore: 16 } },
   timber: { name: 'Seasoned timber', text: '60 timber, ready to build with.', cost: { crowns: 50 }, get: { timber: 60 } },
   stone: { name: 'Cut stone', text: '50 cut stone off the back of the cart.', cost: { crowns: 60 }, get: { stone: 50 } },
@@ -1745,7 +1745,7 @@ export function pedlarBuy(S, k) {
   if (k === 'seed') S.seedYear = S.year;
   if (k === 'tonic') { for (const b of S.bands) b.hp = 100; S.mood = Math.min(100, S.mood + 5); }
   S.totals.pedlar = (S.totals.pedlar || 0) + 1;
-  note(S, `Bought from the pedlar: ${P.name.toLowerCase()}.`, 'good', 'coin');
+  note(S, `Bought from the peddler: ${P.name.toLowerCase()}.`, 'good', 'coin');
   return true;
 }
 function pedlarWatch(S) {
@@ -1754,7 +1754,7 @@ function pedlarWatch(S) {
   const r = rng(S.seed * 61 + S.year * 17), pool = PEDLAR_ORDER.slice(), offers = [];
   while (offers.length < 3 && pool.length) offers.push(pool.splice(Math.floor(r() * pool.length), 1)[0]);
   S.scenes.push({ kind: 'pedlar', year: S.year, offers });
-  note(S, 'A pedlar\u2019s cart has come up the road from the west.', 'good', 'cart');
+  note(S, 'A peddler\u2019s cart has come up the road from the west.', 'good', 'cart');
 }
 function weeklyWonders(S) {
   pedlarWatch(S);

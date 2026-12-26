@@ -2574,7 +2574,7 @@ function showScene(sc) {
     }
     b.append(btn('big bone', 'Send the cart on', next));
     const who = el('div', 'pedhead'); who.append(artImg('pt-pedlar', 'pedpt'), el('p', 'hq', '\u201cRoads are long and carts are heavy. One bargain, then I\u2019m away east.\u201d'));
-    showCard([el('div', 'kick', `Year ${sc.year}, Greenrise`), el('h2', null, 'A pedlar\u2019s cart'), who, list, rule(), b], false, 'wide');
+    showCard([el('div', 'kick', `Year ${sc.year}, Greenrise`), el('h2', null, 'A peddler\u2019s cart'), who, list, rule(), b], false, 'wide');
   } else if (sc.kind === 'fair') {
     b.append(btn('big', 'Back to work', next));
     const L = el('div', 'ledger');
@@ -2887,7 +2887,7 @@ function guideNow() {
 const notKeep = (b) => b.kind !== 'keep';
 const TIPS = [
   { id: 'fire', urgent: true, when: () => S.buildings.some((b) => b.fire > 0), text: () => 'A building is on fire. Tap it and send a bucket line before it burns down. A well nearby puts fires out by itself.', show: () => { const b = S.buildings.find((o) => o.fire > 0); if (b) openPop(b.x, b.y); } },
-  { id: 'hungry', urgent: true, when: () => S.people >= 8 && G.weeksOfFood(S) < 5 && !G.HARVEST_MONTHS.includes(G.monthOf(S)), text: () => { const w = Math.max(1, G.weeksOfFood(S)); return `Grain runs out in about ${w === 1 ? 'a week' : w + ' weeks'}. More fields, a fisher\u2019s hut by water or grain from the pedlar keep folk fed.`; }, show: () => showSpot('field') },
+  { id: 'hungry', urgent: true, when: () => S.people >= 8 && G.weeksOfFood(S) < 5 && !G.HARVEST_MONTHS.includes(G.monthOf(S)), text: () => { const w = Math.max(1, G.weeksOfFood(S)); return `Grain runs out in about ${w === 1 ? 'a week' : w + ' weeks'}. More fields, a fisher\u2019s hut by water or grain from the peddler keep folk fed.`; }, show: () => showSpot('field') },
   { id: 'beds', when: () => S.people >= G.beds(S) && S.people >= 10, text: () => 'Every bed is taken, so no more settlers come. Build another cottage, or upgrade one to a house.', show: () => showSpot('cottage') },
   { id: 'full', when: () => S.grain >= G.store(S) * 0.9 && G.store(S) > 0, text: () => 'Your granaries are nearly full, and grain past the top is lost. Build another granary or upgrade one.', show: () => showSpot('granary') },
   { id: 'idle', when: () => G.idle(S) >= 4, text: () => `${G.idle(S)} folk have no work. A new workplace puts them to use, or tap one of them and have them practice a trade.`, show: () => showSpot(has('woodcut') ? 'quarry' : 'woodcut') },
