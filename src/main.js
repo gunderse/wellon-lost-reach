@@ -596,9 +596,12 @@ function gtex(n, m, dark, out) {
   if (!had) { c.width = c.height = sz; }
   const x = c.getContext('2d'); x.globalAlpha = 1; x.clearRect(0, 0, sz, sz); x.drawImage(im, 0, 0);
   const snow = m === 9 || m === 10, dead = n === 'lr-gr-wither', rock = n === 'lr-gr-rock';
+  const wet = n === 'lr-gr-sea' || n === 'lr-gr-river', bare = wet || n === 'lr-gr-sand' || n === 'lr-gr-snow';
   const wash = (col, a) => { if (a > 0) { x.globalAlpha = a; x.fillStyle = col; x.fillRect(0, 0, sz, sz); x.globalAlpha = 1; } };
-  if (snow) wash('#e7ebe9', dead ? 0.55 : rock ? 0.7 : 0.84);
-  else if (!dead && !rock) wash(GRASS[m], m === 11 ? 0.5 : m >= 6 ? 0.42 : 0.22);
+  if (n === 'lr-gr-snow') { /* painted snow needs no wash */ }
+  else if (snow) wash(wet ? '#d4e2e6' : '#e7ebe9', wet ? (n === 'lr-gr-river' ? 0.5 : 0.18) : dead ? 0.55 : rock ? 0.7 : n === 'lr-gr-sand' ? 0.6 : 0.84);
+  else if (!dead && !rock && !bare) wash(GRASS[m], m === 11 ? 0.5 : m >= 6 ? 0.42 : 0.22);
+  else if (wet && m >= 6) wash('#3a4a50', 0.12);
   if (dark === 'forest') wash('#14280f', 0.38); else if (dark === 'wild') wash('#0c0a06', 0.2);
   if (out) wash('#1a120b', 0.32);
   const tx = AVG.getContext('2d'); tx.clearRect(0, 0, 16, 16); tx.drawImage(c, 0, 0, 16, 16);
@@ -609,9 +612,16 @@ function gtex(n, m, dark, out) {
   GTEX.set(key, g);
   return g;
 }
+// On the Grey Shore the open sea lies along the south; everything else that is water is river.
+const isSea = (tx, ty) => S.map === 'shore' && (ty >= G.MAP_H || ty >= G.MAP_H - 6 && G.tileAt(S, tx, ty) === 'water' && (ty >= G.MAP_H - 3 || G.tileAt(S, tx, ty + 1) === 'water' && G.tileAt(S, tx, ty + 2) === 'water'));
+const isSand = (tx, ty) => S.map === 'shore' && G.tileAt(S, tx, ty) === 'grass' && (isSea(tx, ty + 1) || (isSea(tx, ty + 2) && hash(tx, ty, 34) < 0.5));
 function groundTex(kind, tx, ty, m, inside) {
-  const dead = kind !== 'wild' && G.withered(S, tx, ty);
-  const n = dead ? 'lr-gr-wither' : kind === 'rock' ? 'lr-gr-rock' : kind === 'hill' || kind === 'forest' ? 'lr-gr-hill' : kind === 'grass' || kind === 'wild' ? 'lr-gr-grass' : null;
+  const dead = kind !== 'wild' && kind !== 'water' && kind !== 'ford' && G.withered(S, tx, ty);
+  const snow = m === 9 || m === 10;
+  const n = dead ? 'lr-gr-wither' : kind === 'water' ? (isSea(tx, ty) ? 'lr-gr-sea' : 'lr-gr-river') : kind === 'ford' ? 'lr-gr-river'
+    : kind === 'rock' ? 'lr-gr-rock' : kind === 'hill' || kind === 'forest' ? 'lr-gr-hill'
+    : kind === 'grass' && isSand(tx, ty) ? 'lr-gr-sand' : (kind === 'grass' || kind === 'wild') && snow && art('lr-gr-snow') ? 'lr-gr-snow' : kind === 'grass' || kind === 'wild' ? 'lr-gr-grass' : null;
+  if (n && !art(n)) return n === 'lr-gr-sand' || n === 'lr-gr-snow' ? gtex('lr-gr-grass', m, kind === 'wild' ? kind : '', !inside) : null;
   return n ? gtex(n, m, kind === 'forest' || kind === 'wild' ? kind : '', !inside) : null;
 }
 // The far haze over the land, as one wash that thickens with distance.
@@ -652,9 +662,9 @@ function frand(seed) { let t = seed >>> 0; return () => { t = (t + 0x6D2B79F5) >
 function fieldTex(m, level) {
   // Eric's painted patches: tilled earth, young shoots, ripe wheat and stubble, washed toward the month
   const PATCH = [['lr-fd-tilled', null], ['lr-fd-young', null], ['lr-fd-young', null], ['lr-fd-young', ['#c9b04b', 0.18]], ['lr-fd-young', ['#c9b04b', 0.42]],
-    ['lr-fd-ripe', null], ['lr-fd-ripe', null], ['lr-fd-stubble', null], ['lr-fd-stubble', ['#7d7350', 0.2]], ['lr-fd-stubble', ['#eef1ee', 0.5]], ['lr-fd-tilled', ['#eef1ee', 0.56]], ['lr-fd-tilled', ['#3a2a1c', 0.2]]][m];
+    ['lr-fd-ripe', null], ['lr-fd-ripe', null], ['lr-fd-stubble', null], ['lr-fd-stubble', ['#7d7350', 0.2]], [art('lr-fd-snow') ? 'lr-fd-snow' : 'lr-fd-stubble', art('lr-fd-snow') ? null : ['#eef1ee', 0.5]], [art('lr-fd-snow') ? 'lr-fd-snow' : 'lr-fd-tilled', art('lr-fd-snow') ? ['#f4f6f4', 0.12] : ['#eef1ee', 0.56]], ['lr-fd-tilled', ['#3a2a1c', 0.2]]][m];
   const pim = PATCH && art(PATCH[0]);
-  const key = `${m}|${level}|${pim ? 1 : 0}`;
+  const key = `${m}|${level}|${pim ? PATCH[0] : 0}`;
   let g = FTEX.get(key);
   if (g) return g;
   const c = document.createElement('canvas'); c.width = c.height = FTS;
@@ -663,7 +673,7 @@ function fieldTex(m, level) {
     x.drawImage(pim, 0, 0, FTS, FTS);
     if (PATCH[1]) { x.globalAlpha = PATCH[1][1]; x.fillStyle = PATCH[1][0]; x.fillRect(0, 0, FTS, FTS); x.globalAlpha = 1; }
     if (m === 11) for (let i = 0; i < 7; i++) { x.fillStyle = 'rgba(238,240,236,.75)'; x.beginPath(); x.ellipse(r() * FTS, r() * FTS, 4 + r() * 8, 2 + r() * 4, 0, 0, Math.PI * 2); x.fill(); }
-    if (m === 9 || m === 10) for (let i = 0; i < 8; i++) {
+    if ((m === 9 || m === 10) && PATCH[0] !== 'lr-fd-snow') for (let i = 0; i < 8; i++) {
       // snow lies in the furrows and the ridges show through dark, so a winter field still reads as a field
       const fx = (i + 0.5) * FTS / 8; x.fillStyle = 'rgba(64,52,40,.42)'; x.fillRect(fx - 3, 0, 3, FTS);
       x.fillStyle = 'rgba(250,251,250,.55)'; x.fillRect(fx + 1, 0, 5, FTS);
@@ -919,9 +929,35 @@ function drawHold(c, px, py, h, now) {
   }
   else { c.fillStyle = 'rgba(245,236,214,.9)'; c.font = '700 9px Nunito, sans-serif'; c.textAlign = 'center'; c.fillText('broken', cx, by + 12); }
 }
+// Gulls over the sea on the Grey Shore, morning mist in autumn, and arrows from a watchtower that just loosed.
+const ARROWS = [];
+function skyProps(list, m) {
+  const t = performance.now() / 1000;
+  if (S.map === 'shore' && art('fx-gulls')) for (let i = 0; i < 2; i++) {
+    const span = G.MAP_W * TILE, gx = ((t * (7 + i * 3) + i * span * 0.47) % (span + 200)) - 100, gy = (G.MAP_H - 2.2 - i * 1.4) * TILE;
+    list.push({ x: gx, foot: gy, fn: (c) => { c.save(); c.globalAlpha = 0.9; pieceW(c, 'fx-gulls', gx, gy - TILE * 1.6, TILE * 0.42, null, i === 1); c.restore(); } });
+  }
+  if (m >= 6 && m <= 8 && (S.dayFrac || 0) < 0.4 && art('fx-mist')) {
+    const k = G.keepOf(S), a = 0.55 * (1 - (S.dayFrac || 0) / 0.4);
+    for (let i = 0; i < 6; i++) {
+      const mx = (k.x + (hash(i, S.day, 61) - 0.5) * 16) * TILE + Math.sin(t / 9 + i) * 20, my = (k.y + (hash(i, S.day, 62) - 0.5) * 12) * TILE;
+      list.push({ x: mx, foot: my, fn: (c) => { c.save(); c.globalAlpha = a; pieceW(c, 'fx-mist', mx, my + 6, TILE * 1.8); c.restore(); } });
+    }
+  }
+  for (let i = ARROWS.length - 1; i >= 0; i--) {
+    const A = ARROWS[i], k = (performance.now() - A.at) / 900;
+    if (k >= 1) { ARROWS.splice(i, 1); continue; }
+    const ax = A.x0 + (A.x1 - A.x0) * k, ay = A.y0 + (A.y1 - A.y0) * k;
+    list.push({ x: ax, foot: ay, fn: (c) => pieceW(c, 'fx-arrows', ax, ay - TILE * (0.9 - 0.5 * k), TILE * 0.36, null, A.x1 < A.x0) });
+  }
+}
 // An old watchtower: grey and broken until repaired, then whole in colour with its beacon lit beside it.
 function drawTower(c, px, py, t, now) {
   const cx = px + TILE / 2, by = py + TILE - 4;
+  const alarm = t.fixed && S.foes.some((f) => f.kind === 'augers' && G.seenFoe(S, f) && Math.hypot(f.x - t.x, f.y - t.y) <= G.TOWER.see);
+  const lit = alarm || month() >= 6;
+  const kept = t.fixed && art(lit ? 'lr-tower3' : 'lr-tower2');
+  if (kept) { shadow(c, cx, by + 2, 18, 4); pieceW(c, lit ? 'lr-tower3' : 'lr-tower2', cx, by + 6, TILE * 1.0); if (alarm) pieceW(c, 'fg-archer', cx + TILE * 0.42, by + 8, TILE * 0.32); return; }
   const im = t.fixed ? art('lr-tower') : greyed('lr-tower', true);
   if (im) { const w = TILE * 1.05, iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height, h = w * ih / iw; shadow(c, cx, by + 2, 18, 4); c.drawImage(im, cx - w / 2, by + 6 - h, w, h); }
   else { c.fillStyle = t.fixed ? '#8a8478' : '#5d5850'; c.fillRect(cx - 9, by - 34, 18, 34); }
@@ -1044,11 +1080,14 @@ function bandGhost(c, wx, wy, b, col) {
 function propsFor(kind, tx, ty, list) {
   const px = tx * TILE, py = ty * TILE;
   if (kind === 'forest') { list.push(...trees(tx, ty)); return; }
+  if (kind === 'ford' && art('lr-ford')) { const cx = px + TILE / 2, cy = py + TILE * 0.78; list.push({ x: cx, foot: cy, fn: (c, m) => pieceW(c, 'lr-ford', cx, cy, TILE * 0.95, m, hash(tx, ty, 42) < 0.5) }); return; }
+  if (kind === 'grass' && S.map === 'shore' && isSand(tx, ty) && hash(tx, ty, 43) < 0.1 && !G.buildingAt(S, tx, ty) && art('lr-fishhut')) { const cx = px + TILE / 2, cy = py + TILE * 0.85; list.push({ x: cx, foot: cy, fn: (c, m) => pieceW(c, 'lr-fishhut', cx, cy, TILE * 0.8, m, hash(tx, ty, 44) < 0.5) }); return; }
   // On the Grey Shore: surf on the rocks at the water's edge, a boat out on the sea, dunes along the beach.
   if (S.map === 'shore' && ty >= G.MAP_H - 6) {
     const land = (x, y) => { const t = G.tileAt(S, x, y); return t && t !== 'water'; };
     const edge = land(tx - 1, ty) || land(tx + 1, ty) || land(tx, ty - 1);
     if (kind === 'water' && ty >= G.MAP_H - 4) {
+      if (ty >= G.MAP_H + 1) { const h = hash(tx, ty, 31), cx = px + TILE * 0.5, cy = py + TILE * 0.7; if (h > 0.96 && art('lr-boat')) list.push({ x: cx, foot: cy, fn: (c, m) => pieceW(c, 'lr-boat', cx, cy, TILE * 0.62, m, h > 0.98) }); return; }
       const h = hash(tx, ty, 31), cx = px + TILE * (0.3 + hash(tx, ty, 32) * 0.4), cy = py + TILE * (0.55 + hash(tx, ty, 33) * 0.3);
       if (edge && h < 0.32) { list.push({ x: cx, foot: cy, fn: (c, m) => pieceW(c, 'lr-surf', cx, cy, TILE * 0.85, m, h < 0.16) }); return; }
       if (!edge && h > 0.93 && art('lr-boat')) { list.push({ x: cx, foot: cy, fn: (c, m) => { const bob = Math.sin(performance.now() / 900 + tx) * 1.5; pieceW(c, 'lr-boat', cx, cy + bob, TILE * 0.62, m, h > 0.965); } }); return; }
@@ -1132,10 +1171,10 @@ function draw() {
     const tx0 = Math.floor((cam.x - half) / TILE), tx1 = Math.ceil((cam.x + half) / TILE);
     const fog = topDown ? 0 : clamp((cy - ty * TILE - 500) / (FAR - 500), 0, 1);
     for (let tx = tx0; tx <= tx1; tx++) {
-      const kind = G.tileAt(S, tx, ty) || 'wild';
+      const kind = G.tileAt(S, tx, ty) || (S.map === 'shore' && ty >= G.MAP_H ? 'water' : 'wild');
       const q = corners(tx * TILE, ty * TILE, (tx + 1) * TILE + 0.6, (ty + 1) * TILE + 0.6);
       if (!q) continue;
-      const inside = kind !== 'wild' && G.inReach(S, tx, ty);
+      const inside = kind !== 'wild' && ty < G.MAP_H && G.inReach(S, tx, ty);
       const gt = groundTex(kind, tx, ty, m, inside);
       if (gt) {
         quad(ctx, q);
@@ -1185,13 +1224,17 @@ function draw() {
       if (b.level > 0 && b.work <= 0 && BART.field[b.level]) props.push({ x: (b.x + 0.28) * TILE, foot: (b.y + 0.5) * TILE, fn: (c, mm) => pieceW(c, BART.field[b.level], (b.x + 0.28) * TILE, (b.y + 0.5) * TILE, TILE * 0.62, mm) });
       if (m >= 3 && m <= 6 && b.work <= 0) props.push({ x: (b.x + 0.5) * TILE, foot: (b.y + 1) * TILE - 2, fn: (c) => fieldFringe(c, b, m) });
       if ((m === 6 || m === 7) && b.work <= 0) props.push({ x: (b.x + 0.7) * TILE, foot: (b.y + 0.8) * TILE, fn: () => pieceW(ctx, 'lr-stooks', (b.x + 0.7) * TILE, (b.y + 0.8) * TILE, TILE * 0.45) });
+      if (m >= 1 && m <= 7 && b.work <= 0 && hash(b.x, b.y, 50) < 0.35) { const sx = (b.x + 0.8) * TILE, sy = (b.y + 0.4) * TILE; props.push({ x: sx, foot: sy, fn: (c, mm) => pieceW(c, 'lr-scarecrow', sx, sy, TILE * 0.3, mm, hash(b.x, b.y, 51) < 0.5) }); }
       props.push({ x: (b.x + 0.5) * TILE, foot: (b.y + 1) * TILE, fn: (c) => (b.work > 0 ? bar(c, b) : pips(c, b)) }); continue;
     }
     const n = G.sizeOf(b.kind);
+    if (b.kind === 'granary' && b.work <= 0 && m >= 5 && m <= 7) { const hx = (b.x + n + 0.1) * TILE, hy = (b.y + n - 0.05) * TILE; props.push({ x: hx, foot: hy, fn: (c, mm) => pieceW(c, 'lr-haycart', hx, hy, TILE * 0.55, mm) }); }
     props.push({ x: (b.x + n / 2) * TILE, foot: (b.y + n) * TILE, fn: (c, mm) => { if (b.work > 0) drawSite(c, b, mm); else drawBuilding(c, b.kind, b.level, b.x * TILE, b.y * TILE, mm); if (b.work <= 0 || b.level > 0) drawHero(c, b); pips(c, b); } });
   }
   if (S.feastWeeks > 0) { const fx = (k.x + 1.9) * TILE, fy = (k.y + 2.35) * TILE; props.push({ x: fx, foot: fy, fn: (c, mm) => pieceW(c, 'lr-feast', fx, fy, TILE * 0.95, mm) }); }
   if (S.pedlarYear === S.year && G.monthOf(S) === 1) { const fx = (k.x + 3.2) * TILE, fy = (k.y + 1.6) * TILE; props.push({ x: fx, foot: fy, fn: (c, mm) => pieceW(c, 'lr-pedlar', fx, fy, TILE * 1.1, mm) }); }
+  if (S.bands.some((b) => b.train <= 0 && !b.goal && b.tx == null && Math.hypot(b.x - k.x - 1, b.y - k.y - 2.2) < 1.5)) { const fx = (k.x - 0.25) * TILE, fy = (k.y + 2.55) * TILE; props.push({ x: fx, foot: fy, fn: (c, mm) => pieceW(c, 'lr-campfire', fx, fy, TILE * 0.42, mm) }); }
+  skyProps(props, m);
   if (S.fairWeeks > 0) { const fx = (k.x - 0.6) * TILE, fy = (k.y + 2.6) * TILE; props.push({ x: fx, foot: fy, fn: (c, mm) => pieceW(c, 'lr-fair', fx, fy, TILE * 1.25, mm) }); }
   unitProps(props);
   props.sort((p, q) => p.foot - q.foot);
@@ -1240,7 +1283,8 @@ for (const n of ['hs-pine', 'hs-pine2', 'fx-pebbles', 'fx-tuft', 'fg-militia', '
   ...['farm', 'wood', 'stone', 'hunt', 'sea', 'smith', 'mend', 'hand'].map((k) => 'fg-t-' + k),
   'lr-mine', 'lr-mine2', 'lr-mine3', 'lr-fair', 'ic-ore', 'ic-stariron', 'ic-deed', 'ic-papers', 'ic-master', 'ic-starblade',
   ...['horn', 'plough', 'level', 'charter', 'lamp', 'bell'].map((k) => 'ic-relic-' + k),
-  'lr-pedlar', 'pt-pedlar', 'lr-map-vale', 'lr-map-ridge', 'lr-map-shore', 'ic-seed', 'ic-tonic', 'lr-eyrie-sea', 'lr-boat', 'lr-surf', 'lr-dune', 'lr-crag', 'ic-map', 'lr-tower', 'lr-purse', 'lr-beacon']) { const im = new Image(); im.src = `art/${n}.webp`; im.onload = artLoaded; ART[n] = im; }
+  'lr-pedlar', 'pt-pedlar', 'lr-map-vale', 'lr-map-ridge', 'lr-map-shore', 'ic-seed', 'ic-tonic', 'lr-eyrie-sea', 'lr-boat', 'lr-surf', 'lr-dune', 'lr-crag', 'ic-map', 'lr-tower', 'lr-purse', 'lr-beacon',
+  'lr-tower2', 'lr-tower3', 'lr-fd-snow', 'lr-gr-sea', 'lr-gr-river', 'lr-gr-sand', 'lr-ford', 'fg-archer', 'fx-gulls', 'lr-fishhut', 'lr-campfire', 'fx-mist', 'lr-gr-snow', 'fx-arrows', 'lr-haycart', 'lr-scarecrow']) { const im = new Image(); im.src = `art/${n}.webp`; im.onload = artLoaded; ART[n] = im; }
 // once every painted piece is in, the side panel's icons are drawn again with them
 let artLeft = 0, rosterTimer = 0;
 function artLoaded() { dirty = true; if (--artLeft <= 0 && typeof buildRoster === 'function') { clearTimeout(rosterTimer); rosterTimer = setTimeout(() => { ICONS.clear(); buildRoster(); if (S) panel(); }, 50); } }
@@ -1280,6 +1324,7 @@ const BART = {
   dock: ['lr-dock', 'lr-dock2', 'lr-dock3'], roofs: ['lr-roofs', 'lr-roofs2', 'lr-roofs3'], hall: ['lr-hall', 'lr-hall2', 'lr-hall3'],
   lodge: ['lr-lodge', 'lr-lodge2', 'lr-lodge3'], keepers: ['lr-keepers', 'lr-keepers2', 'lr-keepers3'],
   mine: ['lr-mine', 'lr-mine2', 'lr-mine3'],
+  fishery: ['lr-fishhut', 'lr-fishhut', 'lr-fishhut'],
 };
 // stand-ins until the painted mine comes: the quarry's pieces, greyed
 const MINE_STANDIN = ['lr-quarry', 'lr-quarry2', 'lr-quarry3'];
@@ -1292,6 +1337,8 @@ function paintedBuilding(c, kind, level, px, py, m) {
   const w = kind === 'keep' ? TILE * 2.15 : TILE * [1.2, 1.3, 1.4][level];
   const ok = pieceW(c, n, px + TILE * sz / 2, py + TILE * sz + 3, w, m);
   if (ok && STAND_IN[kind]) piece(c, STAND_IN[kind], px + TILE * 0.82, py + TILE * 0.98, TILE * 0.62, m);
+  // until the smokehouse and wharf have their own pieces, they keep boats beside the hut
+  if (ok && kind === 'fishery' && level > 0) { pieceW(c, 'lr-boat', px + TILE * 0.95, py + TILE * 1.05, TILE * 0.5, m); if (level > 1) pieceW(c, 'lr-boat', px + TILE * 0.15, py + TILE * 1.1, TILE * 0.46, m, true); }
   return ok;
 }
 const heroImg = (h) => {
@@ -1554,7 +1601,7 @@ function renderPop() {
 function whatItDoes(kind, L) {
   return kind === 'field' ? `${L.grain} grain a week at harvest` : kind === 'cottage' ? `${L.beds} beds` : kind === 'granary' ? `Holds ${L.store} grain`
     : kind === 'woodcut' ? `${L.timber} timber a week` : kind === 'quarry' ? `${L.stone} stone a week` : kind === 'counting' ? `Holds ${fmt(L.chest)} crowns more`
-    : kind === 'market' ? `Tithe up by ${Math.round(L.trade * 100)} in 100` : kind === 'mine' ? `${L.ore} ore a week`
+    : kind === 'market' ? `Tithe up by ${Math.round(L.trade * 100)} in 100` : kind === 'mine' ? `${L.ore} ore a week` : kind === 'fishery' ? `${L.fish} fish a week`
     : kind === 'forge' ? `Tools: ${Math.round(L.tools * 100)} in 100 more from fields, woodcutters and quarries` : kind === 'dock' ? `${L.sea} crowns a week from trade`
     : kind === 'roofs' ? `The Reach reaches ${L.watch} further` : kind === 'hall' ? `Folk gladder by ${L.song}; settlers come faster`
     : kind === 'lodge' ? `Timber up by ${Math.round(L.woods * 100)} in 100, ${L.hunt} grain of game a week, bands stronger in forest`
@@ -1562,7 +1609,7 @@ function whatItDoes(kind, L) {
 }
 function shortWhat(kind, L) {
   return kind === 'field' ? `Harvest: ${L.grain} a week` : kind === 'cottage' ? `${L.beds} beds` : kind === 'granary' ? `Holds ${L.store}`
-    : kind === 'woodcut' ? `${L.timber} timber a week` : kind === 'quarry' ? `${L.stone} stone a week` : kind === 'mine' ? `${L.ore} ore a week` : kind === 'counting' ? `Holds ${L.chest} more`
+    : kind === 'woodcut' ? `${L.timber} timber a week` : kind === 'quarry' ? `${L.stone} stone a week` : kind === 'mine' ? `${L.ore} ore a week` : kind === 'fishery' ? `${L.fish} fish a week` : kind === 'counting' ? `Holds ${L.chest} more`
     : kind === 'market' ? 'More tithe' : G.BUILDINGS[kind].quarter ? `${G.HEROES[G.BUILDINGS[kind].hero].name} settles here` : '';
 }
 let buildTab = 'b';
@@ -2762,7 +2809,7 @@ function showTree(tab = 'b') {
   };
   const lv = (k) => G.BUILDINGS[k].levels.map((l) => l.name).join(' \u203a ');
   if (tab === 'b') {
-    const NEED = { field: 'Open grass', cottage: 'Grass or hill', granary: 'Grass or hill', woodcut: 'Beside forest', quarry: 'Beside rock', mine: 'On a hill', counting: 'Grass or hill', market: 'One per Reach' };
+    const NEED = { field: 'Open grass', cottage: 'Grass or hill', granary: 'Grass or hill', woodcut: 'Beside forest', quarry: 'Beside rock', mine: 'On a hill', fishery: 'Beside water', counting: 'Grass or hill', market: 'One per Reach' };
     for (const k of ['field', 'cottage', 'woodcut', 'granary', 'quarry', 'mine', 'counting', 'market']) { const ic = iconFor(k); ic.className = 'tic'; row(ic, G.BUILDINGS[k].name, lv(k), [tick(has(k), NEED[k])]); }
     list.append(el('p', 'tiny', 'Second and third levels need stone, so build a quarry first. Iron gear needs ore from a mine.'));
   } else {
@@ -2844,7 +2891,18 @@ function frame(now) {
   if (S && !paused && !cardOpen && now - lastDraw > 33 && (S.bands.some((b) => b.tx != null) || S.foes.some((f) => G.seenFoe(S, f)) || eyrieInView())) { dirty = true; if (popUnit) placePop(); }
   else if (S && !paused && !cardOpen && now - lastDraw > 50 && WALK.size) { dirty = true; if (popUnit && popUnit.type === 'folk') placePop(); }
   if (now - lastWorld > 3000) { lastWorld = now; worldSound(); }
-  if (S && shotsSeen !== (S.totals.shot || 0)) { if ((S.totals.shot || 0) > shotsSeen) Snd.play('bow'); shotsSeen = S.totals.shot || 0; }
+  if (S && shotsSeen !== (S.totals.shot || 0)) {
+    if ((S.totals.shot || 0) > shotsSeen) {
+      Snd.play('bow');
+      for (const t of S.towers || []) {
+        if (!t.fixed) continue;
+        const f = S.foes.filter((o) => o.kind === 'augers').sort((a, b) => Math.hypot(a.x - t.x, a.y - t.y) - Math.hypot(b.x - t.x, b.y - t.y))[0];
+        if (f && Math.hypot(f.x - t.x, f.y - t.y) <= G.TOWER.range + 1) ARROWS.push({ at: now, x0: (t.x + 0.5) * TILE, y0: (t.y + 0.6) * TILE, x1: f.x * TILE, y1: f.y * TILE });
+      }
+    }
+    shotsSeen = S.totals.shot || 0;
+  }
+  if (ARROWS.length) dirty = true;
   if (dirty || now - lastDraw > 1000) { draw(); if (now - lastDraw > 900) drawGlass(side ? $('glass') : $('glass2')); lastDraw = now; dirty = false; }
   requestAnimationFrame(frame);
 }

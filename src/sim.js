@@ -6,7 +6,7 @@
 // the heroes who settle them. Milestone 4: the Wither, Auger raids, the Processed, and bands.
 // Quarter names, bonuses, every hero line, band names and threat numbers are drafts for Eric.
 
-export const VERSION = '0.16.0';
+export const VERSION = '0.17.0';
 export const SAVE_KEY = 'lr-save';
 
 // The Wellon year as the game counts it, from planting to the end of winter. Month names are
@@ -112,6 +112,15 @@ export const BUILDINGS = {
       { name: 'Great mine', cost: { crowns: 180, timber: 60, stone: 50 }, days: 14, jobs: 5, ore: 13, upkeep: 2 },
     ],
   },
+  fishery: {
+    name: 'Fisher\u2019s hut', on: ['grass', 'hill'], near: 'water',
+    blurb: 'Brings fish to the granaries every week of the year, half as much in winter. Best on the sea.',
+    levels: [
+      { name: 'Fisher\u2019s hut', cost: { crowns: 25, timber: 20 }, days: 5, jobs: 2, fish: 6 },
+      { name: 'Smokehouse', cost: { crowns: 70, timber: 35 }, days: 9, jobs: 3, fish: 11, upkeep: 1 },
+      { name: 'Fishing wharf', cost: { crowns: 150, timber: 60, stone: 25 }, days: 13, jobs: 4, fish: 17, upkeep: 2 },
+    ],
+  },
   // Quarters: one of each, each settled by a hero. Names and bonuses are drafts.
   forge: {
     name: 'Forge-yard', on: ['grass', 'hill'], unique: true, quarter: true, hero: 'erwin',
@@ -168,7 +177,7 @@ export const BUILDINGS = {
     ],
   },
 };
-export const BUILD_ORDER = ['field', 'cottage', 'granary', 'woodcut', 'quarry', 'mine', 'counting', 'market'];
+export const BUILD_ORDER = ['field', 'cottage', 'granary', 'woodcut', 'quarry', 'mine', 'fishery', 'counting', 'market'];
 export const QUARTER_ORDER = ['forge', 'dock', 'roofs', 'hall', 'lodge', 'keepers'];
 // The Reach has room for four quarters, so two of the six callings go without.
 export const QUARTER_MAX = 4;
@@ -560,7 +569,7 @@ export function foodLasts(S, people = S.people) {
   const st = Math.min(1, Math.max(0, people - bandMen(S)) / Math.max(1, jobs(S)));
   let perWeek = 0;
   for (const b of S.buildings) if (b.kind === 'field' && !withered(S, b.x, b.y)) { const l = working(b); if (l) perWeek += l.grain * st * fitness(b) * tools(S); }
-  const cap = store(S);
+  const cap = store(S), fishWk = fishWeekly(S, st);
   let g = S.grain;
   const longlight = EARLY_MONTHS[0] * DAYS_PER_MONTH;
   let d = S.day, weeks = 0, crossed = false;
@@ -569,12 +578,17 @@ export function foodLasts(S, people = S.people) {
   for (d = S.day + ((6 - (S.day % 7) + 7) % 7); d < end; d += 7) {
     const m = Math.floor((d % DAYS_PER_YEAR) / DAYS_PER_MONTH);
     const share = HARVEST_MONTHS.includes(m) ? 1 : EARLY_MONTHS.includes(m) ? EARLY_SHARE : 0;
-    g = Math.min(cap, g + perWeek * share);
+    g = Math.min(cap, g + perWeek * share + fishWk * (WINTER_MONTHS.includes(m) ? 0.5 : 1));
     g -= people * (WINTER_MONTHS.includes(m) ? 1.5 : 1);
     if (g < 0) { crossed = true; break; }
     weeks++;
   }
   return { enough: !crossed, weeks, dayOut: crossed ? d : null };
+}
+export function fishWeekly(S, st) {
+  let f = 0;
+  for (const b of S.buildings) if (b.kind === 'fishery' && !withered(S, b.x, b.y)) { const l = working(b); if (l) f += l.fish * st * fitness(b) * tools(S); }
+  return f * tradeBoost(S, 'sea') * (mapOf(S).coast ? 1.5 : 1);
 }
 // Grain each person eats in a week; more in the cold months.
 export const eatRate = (S) => (WINTER_MONTHS.includes(monthOf(S)) ? 1.5 : 1);
@@ -600,6 +614,9 @@ function restday(S) {
   // Game from the woodsmen's hunters, less in winter.
   const hunt = Math.round(bonus(S, 'hunt') * st * (winter ? 0.5 : 1) * tradeBoost(S, 'hunt'));
   if (hunt > 0) { S.grain += hunt; S.totals.hunt = (S.totals.hunt || 0) + hunt; }
+  // Fish from the fishers' huts, every week, half in winter, more on the sea.
+  const fish = Math.round(fishWeekly(S, st) * (winter ? 0.5 : 1));
+  if (fish > 0) { S.grain += fish; S.totals.fish = (S.totals.fish || 0) + fish; }
   // Stone.
   let sn = 0;
   for (const b of S.buildings) if (b.kind === 'quarry') { const l = working(b); if (l) sn += l.stone * st * (winter ? 0.5 : 1) * fitness(b) * tools(S); }
@@ -716,7 +733,7 @@ export const TRADES = {
   stone: { name: 'Quarryman', work: 'Cutting stone', at: ['quarry'], calling: 'quarrymen' },
   mine: { name: 'Miner', work: 'Digging ore', at: ['mine'], calling: 'quarrymen' },
   hunt: { name: 'Hunter', work: 'Hunting', at: ['lodge'], calling: 'hunters' },
-  sea: { name: 'Dockhand', work: 'Working the dock', at: ['dock'], calling: 'dockhands' },
+  sea: { name: 'Dockhand', work: 'Working the water', at: ['dock', 'fishery'], calling: 'dockhands' },
   scout: { name: 'Scout', work: 'Keeping watch', at: ['roofs'], calling: 'scouts' },
   smith: { name: 'Smith', work: 'At the forge', at: ['forge'], calling: 'smiths' },
   mend: { name: 'Mender', work: 'Tending the hurt', at: ['keepers'], calling: 'wardens' },
