@@ -275,6 +275,10 @@ const SOUNDS = {
   raid: { gap: 1, play: () => { noise({ len: 0.4, vol: 0.2, hi: 1800 }); tone({ type: 'sawtooth', f: 330, to: 180, len: 0.35, vol: 0.08, cut: 1600, at: 0.05 }); noise({ at: 0.3, len: 0.25, vol: 0.18, cut: 500 }); } },
   victory: { gap: 1, play: () => chord([392, 494, 587, 784], 0.09, 0.35, 0.12) },
   defeat: { gap: 1, play: () => chord([294, 262, 220], 0.22, 0.5, 0.13) },
+  // battles: steel on steel each round, a rising fanfare for a win and a slow lament for a loss
+  clash: { gap: 0.2, play: () => { noise({ len: 0.08, vol: 0.16, hi: 3400 }); tone({ type: 'triangle', f: 1480, to: 1320, len: 0.12, vol: 0.05, cut: 5000 }); noise({ at: 0.05, len: 0.12, vol: 0.12, cut: 500 }); } },
+  fanfare: { gap: 2, play: () => { horn(262, 0, 0.22, 0.1); horn(330, 0.2, 0.22, 0.1); horn(392, 0.4, 0.22, 0.1); horn(523, 0.62, 0.9, 0.12); chord([523, 659, 784, 1047], 0.04, 0.9, 0.06); bell(1568, 0.7, 0.06, 1.4); } },
+  lament: { gap: 2, play: () => { horn(220, 0, 0.6, 0.08); horn(196, 0.55, 0.6, 0.08); horn(147, 1.1, 1.2, 0.09); } },
   eyrie: { gap: 2, play: () => { noise({ len: 0.6, vol: 0.25, cut: 600 }); chord([392, 523, 659, 784, 1047], 0.08, 0.4, 0.11); } },
   title: { gap: 2, play: () => { horn(262, 0, 0.3, 0.09); horn(392, 0.25, 0.3, 0.09); horn(523, 0.5, 0.7, 0.1); bell(1047, 0.55, 0.07, 1.4); } },
   won: { gap: 2, play: () => { chord([392, 494, 587, 784, 587, 784], 0.13, 0.5, 0.12); bell(1568, 0.8, 0.06, 1.6); } },

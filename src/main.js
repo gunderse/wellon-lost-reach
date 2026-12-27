@@ -66,7 +66,7 @@ const topK = () => cam.z * clamp(Math.min(viewW() / (TILE * 12), (H - topBand() 
 const horizon = () => { if (topDown) return topBand() - 40; const top = topBand(), avail = H - botBand() - top; return top + avail * 0.64 - HIGH * focal() / BACK; };
 const camY = () => cam.y + BACK;
 function resize() {
-  dpr = Math.min(3, window.devicePixelRatio || 1);
+  dpr = Math.min(2, window.devicePixelRatio || 1); // 3x phones paint 2.25 times the pixels for little gain
   W = window.innerWidth; H = window.innerHeight;
   const was = side;
   side = W >= 900 || (W > H && W >= 700);
@@ -455,6 +455,30 @@ function drawBuilding(c, kind, level, px, py, m) {
   if (kind === 'dock') return drawDock(c, px, py, level, m);
   if (kind === 'roofs') return drawRoofs(c, px, py, level, m);
   if (kind === 'hall') return drawHall(c, px, py, level, m);
+  if (G.BUILDINGS[kind] && G.BUILDINGS[kind].train) return drawYard(c, kind, px, py, level, m);
+}
+// Training grounds (drafts until painted): a fenced yard of beaten earth, with what that kind of band drills with.
+// A shed comes with the second level, and a banner with the third.
+const YARD_FIG = { drill: 'fg-c-farmhands', butts: 'fg-c-hunters', course: 'fg-c-scouts', staffs: 'fg-c-wardens' };
+function drawYard(c, kind, px, py, level, m) {
+  const T = TILE, snowy = m === 9 || m === 10;
+  c.fillStyle = snowy ? 'rgba(232,236,236,.75)' : 'rgba(176,146,98,.8)';
+  c.beginPath(); c.moveTo(px + 3, py + T * 0.48); c.lineTo(px + T - 3, py + T * 0.48); c.lineTo(px + T, py + T - 3); c.lineTo(px, py + T - 3); c.closePath(); c.fill();
+  if (level > 0) { // a shed at the back
+    c.fillStyle = '#7d5f3a'; c.fillRect(px + T * 0.62, py + T * 0.3, T * 0.3, T * 0.2);
+    c.fillStyle = snowy ? '#e9eef0' : '#5b3a22'; c.beginPath(); c.moveTo(px + T * 0.58, py + T * 0.31); c.lineTo(px + T * 0.77, py + T * 0.16); c.lineTo(px + T * 0.96, py + T * 0.31); c.closePath(); c.fill();
+  }
+  if (level > 1) { c.fillStyle = '#4e351f'; c.fillRect(px + T * 0.12, py + T * 0.12, 2, T * 0.38); c.fillStyle = '#9b2b22'; c.beginPath(); c.moveTo(px + T * 0.12 + 2, py + T * 0.13); c.lineTo(px + T * 0.34, py + T * 0.18); c.lineTo(px + T * 0.12 + 2, py + T * 0.24); c.closePath(); c.fill(); }
+  const post = (x, y, h) => { c.fillStyle = '#4e351f'; c.fillRect(x - 1.2, y - h, 2.4, h); };
+  if (kind === 'butts') for (const [fx, fy] of [[0.3, 0.66], [0.7, 0.7]]) { const x = px + T * fx, y = py + T * fy; post(x - 4, y + 6, 10); post(x + 4, y + 6, 10); for (const [r, col] of [[6.5, '#d9c48a'], [5, '#f1ece0'], [3.4, '#a3322a'], [1.6, '#f1ece0']]) { c.fillStyle = col; c.beginPath(); c.arc(x, y - 4, r, 0, Math.PI * 2); c.fill(); } }
+  else if (kind === 'course') { c.strokeStyle = '#6b4a2c'; c.lineWidth = 1.6; for (const fx of [0.28, 0.5, 0.72]) { const x = px + T * fx, y = py + T * (0.62 + fx * 0.2); post(x - 5, y, 7); post(x + 5, y, 7); c.beginPath(); c.moveTo(x - 6, y - 5); c.lineTo(x + 6, y - 5); c.stroke(); } }
+  else { for (const fx of kind === 'staffs' ? [0.3] : [0.26, 0.48]) { const x = px + T * fx, y = py + T * 0.8; post(x, y, 14); c.fillStyle = '#c8a86a'; c.beginPath(); c.ellipse(x, y - 13, 4, 5.5, 0, 0, Math.PI * 2); c.fill(); c.fillRect(x - 6, y - 10, 12, 2.2); } }
+  const fig = YARD_FIG[kind];
+  pieceW(c, fig, px + T * (kind === 'butts' ? 0.5 : 0.72), py + T * 0.94, T * 0.32, m, kind !== 'butts');
+  if (level > 0) pieceW(c, fig, px + T * 0.86, py + T * 0.86, T * 0.28, m, true);
+  // a low fence along the front
+  c.strokeStyle = '#6b4a2c'; c.lineWidth = 1.4; c.beginPath(); c.moveTo(px + 1, py + T - 7); c.lineTo(px + T - 1, py + T - 7); c.stroke();
+  c.fillStyle = '#4e351f'; for (let i = 0; i <= 4; i++) c.fillRect(px + 1 + i * (T - 2) / 4 - 1, py + T - 10, 2, 8);
 }
 // The hero stands beside their quarter once they have come.
 function drawHero(c, b) {
@@ -619,8 +643,9 @@ function gtex(n, m, dark, out) {
   else if (snow) wash(wet ? '#d4e2e6' : '#e7ebe9', wet ? (n === 'lr-gr-river' ? 0.5 : 0.18) : dead ? 0.55 : rock ? 0.7 : n === 'lr-gr-sand' ? 0.6 : 0.84);
   else if (!dead && !rock && !bare) wash(GRASS[m], m === 11 ? 0.5 : m >= 6 ? 0.42 : 0.22);
   else if (wet && m >= 6) wash('#3a4a50', 0.12);
-  if (dark === 'forest') wash('#14280f', 0.38); else if (dark === 'wild') wash('#0c0a06', 0.2);
-  if (out) wash('#1a120b', 0.32);
+  // under snow the woods and the land past the Reach stay pale, so the whole vale reads white
+  if (dark === 'forest') wash('#14280f', snow ? 0.16 : 0.38); else if (dark === 'wild') wash('#0c0a06', snow ? 0.08 : 0.2);
+  if (out) wash(snow ? '#55606a' : '#1a120b', snow ? 0.16 : 0.32);
   const tx = AVG.getContext('2d'); tx.clearRect(0, 0, 16, 16); tx.drawImage(c, 0, 0, 16, 16);
   const d = tx.getImageData(0, 0, 16, 16).data; const avg = [0, 0, 0];
   for (let i = 0; i < d.length; i += 4) { avg[0] += d[i]; avg[1] += d[i + 1]; avg[2] += d[i + 2]; }
@@ -807,6 +832,8 @@ function bandXY(b) {
 // Only the nearest few dozen are drawn. Each can be tapped. Their colors stand for their trade.
 const TRADE_COL = { farm: '#b08a3c', wood: '#5d7a35', stone: '#8a8780', mine: '#5a5550', hunt: '#4a6b3a', sea: '#3d6a8a', scout: '#3b3b48', smith: '#6b3a2a', mend: '#8a96a0', hand: '#9a6b4a', idle: '#a89a80' };
 const WALK = new Map();
+const WAYC = { day: -1, m: new Map() };
+const wayFor = (b) => { if (WAYC.day !== S.day) { WAYC.day = S.day; WAYC.m.clear(); } let v = WAYC.m.get(b.id); if (v == null) { v = G.wayTo(S, b); WAYC.m.set(b.id, v); } return v; };
 let heldWalk = null; // the person whose card is open stands still
 function folkSpots() {
   const homes = S.buildings.filter((b) => b.work <= 0 && (b.kind === 'cottage' || b.kind === 'keep'));
@@ -816,7 +843,7 @@ function folkSpots() {
     const list = kinds ? S.buildings.filter((b) => kinds.includes(b.kind) && (b.work <= 0 || b.level > 0)) : [];
     if (!list.length) return null;
     const b = list[(p.id * 7) % list.length], n = G.sizeOf(b.kind);
-    return [b.x + n * (0.2 + 0.6 * p.seed), b.y + n * (0.75 + 0.2 * ((p.id % 3) / 3))];
+    return [b.x + n * (0.2 + 0.6 * p.seed), b.y + n * (0.75 + 0.2 * ((p.id % 3) / 3)), b];
   };
   const out = [];
   if (!homes.length) return out;
@@ -831,10 +858,12 @@ function folkSpots() {
     const t = held ? heldWalk.t : (t0 + p.seed * 0.37) % 1;
     if (popUnit && popUnit.type === 'folk' && popUnit.id === p.id && !held) heldWalk = { id: p.id, t };
     let x, y, dx = 0;
+    // a better way to work is a shorter walk: trail, track and road each get them there sooner
+    const wb = work[2], go = 0.17 / G.WEAR.speed[wb ? wayFor(wb) : 0];
     if (t < 0.15) { [x, y] = home; }
-    else if (t < 0.32) { const k = (t - 0.15) / 0.17; x = home[0] + (work[0] - home[0]) * k; y = home[1] + (work[1] - home[1]) * k; dx = work[0] - home[0]; }
+    else if (t < 0.15 + go) { const k = (t - 0.15) / go; x = home[0] + (work[0] - home[0]) * k; y = home[1] + (work[1] - home[1]) * k; dx = work[0] - home[0]; }
     else if (t < 0.72) { const w = Math.sin(t * 9 + p.id) * 0.18; x = work[0] + w; y = work[1]; dx = Math.cos(t * 9 + p.id); }
-    else if (t < 0.89) { const k = (t - 0.72) / 0.17; x = work[0] + (home[0] - work[0]) * k; y = work[1] + (home[1] - work[1]) * k; dx = home[0] - work[0]; }
+    else if (t < 0.72 + go) { const k = (t - 0.72) / go; x = work[0] + (home[0] - work[0]) * k; y = work[1] + (home[1] - work[1]) * k; dx = home[0] - work[0]; }
     else { [x, y] = home; }
     out.push({ p, x: x * TILE, y: y * TILE, dx });
   }
@@ -959,18 +988,16 @@ function drawHold(c, px, py, h, now) {
 }
 // Rain or snow falling across the view, on the days the weather brings it.
 const WPAT = {};
-function weatherOver(c, vw, vh) {
-  const w = G.weatherOf(S); if (!w) return;
-  const im = art(w === 'rain' ? 'fx-rain' : 'fx-snowfall'); if (!im) return;
-  const t = performance.now() / 1000, sz = w === 'rain' ? 180 : 220;
-  if (!WPAT[w]) { const cv = document.createElement('canvas'); cv.width = cv.height = sz; cv.getContext('2d').drawImage(im, 0, 0, sz, sz); WPAT[w] = c.createPattern(cv, 'repeat'); }
-  const pat = WPAT[w];
-  c.save(); c.globalAlpha = w === 'rain' ? 0.55 : 0.8;
-  for (const [k, sp, dx] of w === 'rain' ? [[1, 520, -120], [0.7, 380, -90]] : [[1, 42, 12], [0.65, 28, -8]]) {
-    pat.setTransform(new DOMMatrix([k, 0, 0, k, (t * dx) % (sz * k), (t * sp) % (sz * k)]));
-    c.fillStyle = pat; c.fillRect(0, 0, vw, vh);
-  }
-  c.restore();
+// Rain and snow fall on a layer of their own above the map, moved by the browser's compositor, so the
+// scene itself never has to be painted again for the weather. (Painting it 15 times a second made winter slow.)
+const WX = { cur: '' };
+function weatherOver(vw) {
+  const w = (S && G.weatherOf(S)) || '';
+  const el = $('wx'); if (!el) return;
+  const run = !paused && !cardOpen;
+  if (w !== WX.cur) { WX.cur = w; el.className = w ? 'on ' + w : ''; }
+  if (WX.w !== vw) { WX.w = vw; el.style.width = vw + 'px'; }
+  if (WX.run !== run) { WX.run = run; el.classList.toggle('still', !run); }
 }
 // A building on fire: flames over its roof and smoke leaning on the wind. Burnt out: blackened until it mends.
 function drawFire(c, b) {
@@ -1136,6 +1163,9 @@ function drawBand(c, wx, wy, b, col) {
     c.strokeStyle = '#8a6a44'; c.lineWidth = 1; c.beginPath(); c.moveTo(x + 3, y - 2); c.lineTo(x + 3, y - 20); c.stroke();
     c.fillStyle = '#c9ccd2'; c.beginPath(); c.moveTo(x + 3, y - 23); c.lineTo(x + 4.5, y - 19); c.lineTo(x + 1.5, y - 19); c.fill();
   }
+  // a hero who rides with the band walks at its side
+  const him = b.hero && HIMG['fg' + b.hero];
+  if (him && him.complete && him.naturalWidth) { const hh = 27, ww = hh * him.naturalWidth / him.naturalHeight; c.save(); mirror(c, wx, faceOf('b' + b.id, moveDx(b, b.tx))); c.drawImage(him, wx + 12 - ww / 2, wy + 2 - hh, ww, hh); c.restore(); }
   // the band's banner
   if (pieceW(c, ['lr-banner-blue', 'lr-banner-red', 'lr-banner-green'][BAND_COL.indexOf(col)] || 'lr-banner-blue', wx - 10, wy + 1, 14)) {
     c.restore(); return;
@@ -1304,13 +1334,20 @@ function draw() {
   }
   // fields lie on the ground
   for (const b of S.buildings) if (b.kind === 'field') fieldPersp(ctx, b, m, b.work > 0 ? 0.35 + 0.5 * (1 - b.work / b.workTotal) : 1);
-  // worn paths from the keep's door, faint under snow
-  { const pt = gtex('lr-gr-path', m, '', false); if (pt) { ctx.globalAlpha = m === 9 || m === 10 ? 0.35 : 0.88;
-    for (const key of G.pathTiles(S)) { const [px, py] = key.split(',').map(Number); if (py < yFar || py > yNear || G.tileAt(S, px, py) === 'ford') continue;
-      // join to the next path tile so the track runs on without gaps
-      const has = (dx, dy) => G.pathTiles(S).has(`${px + dx},${py + dy}`);
-      const x0 = px * TILE + (has(-1, 0) ? 0 : 7), x1 = (px + 1) * TILE - (has(1, 0) ? 0 : 7), y0 = py * TILE + (has(0, -1) ? 0 : 7), y1 = (py + 1) * TILE - (has(0, 1) ? 0 : 7);
-      const q2 = corners(x0, y0, x1, y1); if (!q2) continue; quad(ctx, q2); fillTex(ctx, q2, x0, x1, pt); }
+  // worn ways: a faint, narrow trail at first, then a track, then a broad road with a stone edge. Faint under snow.
+  { const pt = gtex('lr-gr-path', m, '', false); if (pt) { const sn = m === 9 || m === 10;
+    const lvAt = (x, y) => G.wayLevel(G.wearAt(S, x + ',' + y));
+    for (const key in S.wear || {}) { const [px, py] = key.split(',').map(Number); if (py < yFar || py > yNear || G.tileAt(S, px, py) === 'ford') continue;
+      const lv = lvAt(px, py); if (!lv) continue;
+      const ins = [0, 12, 8, 4][lv];
+      // join to the next worn tile so the way runs on without gaps
+      const has = (dx, dy) => lvAt(px + dx, py + dy) > 0;
+      const x0 = px * TILE + (has(-1, 0) ? 0 : ins), x1 = (px + 1) * TILE - (has(1, 0) ? 0 : ins), y0 = py * TILE + (has(0, -1) ? 0 : ins), y1 = (py + 1) * TILE - (has(0, 1) ? 0 : ins);
+      const q2 = corners(x0, y0, x1, y1); if (!q2) continue;
+      ctx.globalAlpha = (sn ? 0.4 : 1) * [0, 0.42, 0.8, 0.95][lv];
+      quad(ctx, q2); fillTex(ctx, q2, x0, x1, pt);
+      if (lv === 3 && !sn) { ctx.globalAlpha = 0.5; ctx.strokeStyle = '#6d6458'; ctx.lineWidth = 1.5; for (const [dx, dy, ax, ay, bx, by] of [[-1, 0, x0, y0, x0, y1], [1, 0, x1, y0, x1, y1], [0, -1, x0, y0, x1, y0], [0, 1, x0, y1, x1, y1]]) { if (has(dx, dy)) continue; const e = corners(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx) + (ax === bx ? 0.01 : 0), Math.max(ay, by) + (ay === by ? 0.01 : 0)); if (!e) continue; ctx.beginPath(); ctx.moveTo(e[0][0], e[0][1]); ctx.lineTo(e[2][0], e[2][1]); ctx.stroke(); } }
+    }
     ctx.globalAlpha = 1; } }
   for (const b of S.buildings) if (b.flood > 0) { const fq = corners(b.x * TILE - 4, b.y * TILE - 4, (b.x + 1) * TILE + 4, (b.y + 1) * TILE + 4); const ft = gtex('lr-gr-flood', m, '', false); if (fq && ft) { ctx.globalAlpha = 0.82; quad(ctx, fq); fillTex(ctx, fq, b.x * TILE - 4, (b.x + 1) * TILE + 4, ft); ctx.globalAlpha = 1; } }
   if (!topDown) fogWash(ctx, vw, haze);
@@ -1387,7 +1424,7 @@ function draw() {
   // bands stay visible behind buildings: their ring and standard are drawn again, faintly, over everything
   S.bands.forEach((b, i) => { const [wx, wy] = bandXY(b); if (upright(ctx, wx, wy)) bandGhost(ctx, wx, wy, b, BAND_COL[i % 3]); });
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  weatherOver(ctx, vw, H);
+  weatherOver(vw);
   // haze along the horizon
   const hy = topDown ? -100 : painted ? farY : hz;
   const hg = ctx.createLinearGradient(0, hy - 6, 0, hy + 60);
@@ -1427,7 +1464,7 @@ for (const n of ['hs-pine', 'hs-pine2', 'fx-pebbles', 'fx-tuft', 'fg-militia', '
   'lr-mine', 'lr-mine2', 'lr-mine3', 'lr-fair', 'ic-ore', 'ic-stariron', 'ic-deed', 'ic-papers', 'ic-master', 'ic-starblade',
   ...['horn', 'plough', 'level', 'charter', 'lamp', 'bell'].map((k) => 'ic-relic-' + k),
   'lr-pedlar', 'pt-pedlar', 'lr-map-vale', 'lr-map-ridge', 'lr-map-shore', 'ic-seed', 'ic-tonic', 'lr-eyrie-sea', 'lr-boat', 'lr-surf', 'lr-dune', 'lr-crag', 'ic-map', 'lr-tower', 'lr-purse', 'lr-beacon',
-  'lr-tower2', 'lr-tower3', 'lr-fd-snow', 'lr-gr-sea', 'lr-gr-river', 'lr-gr-sand', 'lr-ford', 'fg-archer', 'fx-gulls', 'lr-fishhut', 'lr-campfire', 'fx-mist', 'lr-gr-snow', 'fx-arrows', 'lr-haycart', 'lr-scarecrow', ...['steward', 'marshal', 'mason', 'woodward'].flatMap((c) => ['lord', 'lady'].flatMap((t) => [`pt-${t}-${c}`, `fg-${t}-${c}`])), 'lr-fold', 'lr-pasture', 'lr-dairy', 'fg-lambs', 'fg-t-shepherd', 'lr-haystack', 'lr-woolbales', 'ic-wool', 'ic-milk', 'lr-burnt2', 'fg-cart-grain', 'fg-cart-timber', 'fg-cart-stone', 'fg-wolves', 'fg-wolf-run', 'lr-hives', 'lr-oak-spring', 'lr-oak-summer', 'lr-oak-autumn', 'lr-oak-winter', 'fg-deer', 'fg-sheep', 'fg-cows', 'fg-chickens', 'fg-dog', 'fg-bucket', 'fx-flowers', 'fx-leaves', 'fx-puddle', 'lr-snowman', 'lr-woodpile', 'lr-washing',
+  ...['roof', 'boundary', 'wedding', 'stranger', 'tithe', 'hunt', 'smith', 'dance', 'quarry'].map((k) => 'lr-pet-' + k), 'pt-farmer', 'pt-farmwife', 'pt-laborer', 'pt-hunter', 'pt-smith', 'pt-quarryman', 'ic-petition', 'lr-tower2', 'lr-tower3', 'lr-fd-snow', 'lr-gr-sea', 'lr-gr-river', 'lr-gr-sand', 'lr-ford', 'fg-archer', 'fx-gulls', 'lr-fishhut', 'lr-campfire', 'fx-mist', 'lr-gr-snow', 'fx-arrows', 'lr-haycart', 'lr-scarecrow', ...['steward', 'marshal', 'mason', 'woodward'].flatMap((c) => ['lord', 'lady'].flatMap((t) => [`pt-${t}-${c}`, `fg-${t}-${c}`])), 'lr-fold', 'lr-pasture', 'lr-dairy', 'fg-lambs', 'fg-t-shepherd', 'lr-haystack', 'lr-woolbales', 'ic-wool', 'ic-milk', 'lr-burnt2', 'fg-cart-grain', 'fg-cart-timber', 'fg-cart-stone', 'fg-wolves', 'fg-wolf-run', 'lr-hives', 'lr-oak-spring', 'lr-oak-summer', 'lr-oak-autumn', 'lr-oak-winter', 'fg-deer', 'fg-sheep', 'fg-cows', 'fg-chickens', 'fg-dog', 'fg-bucket', 'fx-flowers', 'fx-leaves', 'fx-puddle', 'lr-snowman', 'lr-woodpile', 'lr-washing',
   'lr-smokehouse', 'lr-wharf', 'fg-t-fish', 'ic-fish', 'lr-well', 'fx-flames', 'fx-smoke', 'lr-burnt', 'lr-gr-flood', 'lr-gr-autumn', 'lr-gr-ice', 'fx-rain', 'fx-snowfall', 'lr-gr-path', 'lr-bridge', 'lr-signpost']) { const im = new Image(); im.src = `art/${n}.webp`; im.onload = artLoaded; ART[n] = im; }
 // once every painted piece is in, the side panel's icons are drawn again with them
 let artLeft = 0, rosterTimer = 0;
@@ -1573,6 +1610,7 @@ function readLog() {
   const total = (S.logCount || 0);
   let best = null, spoken = null;
   for (let i = Math.max(0, L.length - (total - seenLog)); i < L.length; i++) if (i >= 0) {
+    if (battlePending() && ['victory', 'defeat', 'eyrie', 'coin'].includes(L[i].sfx) && /drove|brought|led|beaten|broke|eyrie|golems|wolves|Pike and Galley/.test(L[i].text)) { heldToasts.push(L[i]); continue; }
     toast(L[i].text, L[i].kind, L[i].hero);
     if (L[i].sfx && (!best || SFX_RANK.indexOf(L[i].sfx) < SFX_RANK.indexOf(best))) best = L[i].sfx;
     if (L[i].voice) spoken = L[i].voice;
@@ -1621,7 +1659,7 @@ function oreIcon() {
 function stat(label, value) { const s = el('div', 'stat'); s.append(el('span', null, label), el('b', null, value)); return s; }
 
 // One-line labels shrink a little to fit their box rather than wrap or cut, whatever the phone's fonts.
-const FIT = '.opt .on, .stat b, .trow .tt b, .pair .big, .acts > button, #card .road b, .ph h3, .tchip span, .bb.sm';
+const FIT = '.seg button, .opt .on, .stat b, .trow .tt b, .pair .big, .acts > button, #card .road b, .ph h3, .tchip span, .bb.sm';
 function fitText(root) {
   for (const e of root.querySelectorAll(FIT)) {
     e.style.fontSize = '';
@@ -1761,25 +1799,26 @@ function whatItDoes(kind, L) {
     : kind === 'forge' ? `Tools: ${Math.round(L.tools * 100)} in 100 more from fields, woodcutters and quarries` : kind === 'dock' ? `${L.sea} crowns a week from trade`
     : kind === 'roofs' ? `The Reach reaches ${L.watch} further` : kind === 'hall' ? `Folk gladder by ${L.song}; settlers come faster`
     : kind === 'lodge' ? `Timber up by ${Math.round(L.woods * 100)} in 100, ${L.hunt} grain of game a week, bands stronger in forest`
-    : kind === 'keepers' ? `Bands heal faster, gray wanderers brought back, the Wither held off` : '';
+    : kind === 'keepers' ? `Bands heal faster, gray wanderers brought back, the Wither held off`
+    : G.BUILDINGS[kind] && G.BUILDINGS[kind].train ? `${trainWho(kind)} fight ${Math.round(L.drill * 100)} in 100 harder and train ${Math.round(L.drill * 16)} ${Math.round(L.drill * 16) === 1 ? 'day' : 'days'} faster` : '';
 }
 function shortWhat(kind, L) {
   return kind === 'field' ? `Harvest: ${L.grain} a week` : kind === 'cottage' ? `${L.beds} beds` : kind === 'granary' ? `Holds ${L.store}`
     : kind === 'woodcut' ? `${L.timber} timber a week` : kind === 'quarry' ? `${L.stone} stone a week` : kind === 'mine' ? `${L.ore} ore a week` : kind === 'fishery' ? `${L.fish} fish a week` : kind === 'pasture' ? `${L.milk} milk, ${L.wool} wool a week` : kind === 'counting' ? `Holds ${L.chest} more`
-    : kind === 'market' ? 'More tithe' : G.BUILDINGS[kind].quarter ? `${G.HEROES[G.BUILDINGS[kind].hero].name} settles here` : '';
+    : kind === 'market' ? 'More tithe' : G.BUILDINGS[kind].train ? TRAIN_SHORT[kind] : G.BUILDINGS[kind].quarter ? `${G.HEROES[G.BUILDINGS[kind].hero].name} settles here` : '';
 }
 let buildTab = 'b';
 function buildPop(x, y) {
   const tabs = el('div', 'seg tabs');
   const settled = G.quartersSettled(S);
-  for (const [k, name] of [['b', 'Buildings'], ['q', `Quarters ${settled}/${G.QUARTER_MAX}`]]) {
+  for (const [k, name] of [['b', 'Town'], ['q', `Quarters ${settled}/${G.QUARTER_MAX}`], ['t', 'Training']]) {
     const t = el('button', buildTab === k ? 'on' : null, name);
     t.addEventListener('click', () => { buildTab = k; renderPop(); });
     tabs.append(t);
   }
-  const quarters = buildTab === 'q';
-  const grid = el('div', quarters ? 'opts q' : 'opts');
-  for (const kind of quarters ? G.QUARTER_ORDER : G.BUILD_ORDER) {
+  const quarters = buildTab === 'q', training = buildTab === 't';
+  const grid = el('div', quarters || training ? 'opts q' : 'opts');
+  for (const kind of quarters ? G.QUARTER_ORDER : training ? G.TRAIN_ORDER : G.BUILD_ORDER) {
     const def = G.BUILDINGS[kind], L = def.levels[0];
     const why = G.whyNot(S, kind, x, y);
     const afford = G.canAfford(S, L.cost);
@@ -2274,9 +2313,9 @@ function drawGlass(cn) {
 }
 
 const ROSTER = [['field', 'Fields'], ['cottage', 'Cottages'], ['granary', 'Granaries'], ['woodcut', 'Woodcutters'], ['quarry', 'Quarries'], ['counting', 'Counting'], ['market', 'Market'],
-  ['forge', 'Erwin'], ['dock', 'Pike'], ['roofs', 'The Fox'], ['hall', 'Simonus'], ['lodge', 'Gideon'], ['keepers', 'Gerren']];
+  ['forge', 'Erwin'], ['dock', 'Pike'], ['roofs', 'The Fox'], ['hall', 'Simonus'], ['lodge', 'Gideon'], ['keepers', 'Gerren'], ['drill', 'Drill yard'], ['butts', 'Butts'], ['course', 'Course'], ['staffs', 'Staff yard']];
 // Quarters show in the side panel once they are settled, since only four of the six can be.
-const rosterKinds = () => ROSTER.filter(([k]) => !G.BUILDINGS[k].quarter || (S && S.buildings.some((b) => b.kind === k)));
+const rosterKinds = () => ROSTER.filter(([k]) => !(G.BUILDINGS[k].quarter || G.BUILDINGS[k].train) || (S && S.buildings.some((b) => b.kind === k)));
 let rosterKey = '';
 const rosterAt = {};
 function panel() {
@@ -2479,8 +2518,8 @@ function showHelp() {
   item('Grain', 'Early crops come in late spring, the full harvest each Restday of Reaping and Ashfall. What the granaries cannot hold rots.');
   item('Settlers', 'They come when there are beds, grain to last to next Longlight, and goodwill. Nobody travels in deep winter.');
   item('Quarters', `With 20 folk, choose Quarters in the build menu. Six heroes want to settle, but the Reach has room for ${G.QUARTER_MAX}.`);
-  item('Bands', 'Muster at the keep from a trade, then tap a foe to send bands. Repair old watchtowers to see flocks early.');
-  item('Folk', 'Tap anyone walking in the Reach to set their trade or have them practice. Skilled folk bring in more and fight better.');
+  item('Bands', 'Muster at the keep, then tap a foe to send them. A hero can ride with a band, and training grounds on the Training tab make bands stronger.');
+  item('Folk', 'Tap anyone walking to give them work or practice; Everyone lists who is skilled at what. Busy ways wear into faster roads.');
   item('Your lord', 'The round button at the top left. Your lord grows with the Reach and has deeds to do.');
   item('Looking', 'Drag to look around; pinch or use the wheel to zoom. The grid button switches to a flat view.');
   showCard([el('h2', null, 'How the Reach works'), rule(), L, el('div', 'cbtns', null)], true, 'wide');
@@ -2548,6 +2587,96 @@ const SEALS = ['seal-charterholder', 'seal-reeve', 'seal-marcher', 'seal-lord', 
 const artImg = (n, cls) => { const im = document.createElement('img'); im.src = `art/${n}.webp`; im.alt = ''; im.className = cls; return im; };
 const sealH2 = (t, text) => { const h = el('h2', 'sealed'); h.append(artImg(SEALS[t], 'seal'), el('span', null, text)); return h; };
 function ouldeon() { const fig = el('div', 'hcard'); const im = document.createElement('img'); im.src = 'art/pt-ouldeon.webp'; im.alt = 'Ouldeon'; im.className = 'hbig'; fig.append(im); return fig; }
+const PET_FACE = { roof: 'pt-farmwife', boundary: 'pt-farmer', wedding: 'pt-farmwife', stranger: 'pt-laborer', tithe: 'pt-farmer', hunt: 'pt-hunter', smith: 'pt-smith', dance: 'pt-laborer', quarry: 'pt-quarryman' };
+// ---------- battles ----------
+// Milestone 19 (drafts): each fight plays out as a short battle, round by round. Both sides' numbers fall
+// as the blows land, and it ends with a fanfare or a lament. The outcome was settled when the sides met;
+// the battle shows how it went. Lines are drafts.
+const FOE_FIG = { augers: 'fg-auger', wolves: 'fg-wolf-run', processed: 'fg-processed', golems: 'fg-golem' };
+const FOE_NAME = { augers: ['Auger', 'Augers'], wolves: ['wolf', 'wolves'], processed: ['wanderer', 'wanderers'], golems: ['golem', 'golems'] };
+const BLOW = { farmhands: 'push in with pitchforks', woodcutters: 'wade in with their axes', quarrymen: 'swing their picks', hunters: 'loose a volley', dockhands: 'throw their nets', scouts: 'dart in from the flanks', smiths: 'bring their hammers down', wardens: 'hold the line with their staves' };
+const FOE_BLOW = { augers: 'The Augers dive with their talons.', wolves: 'The wolves snap at the line.', processed: 'The wanderers stagger forward, blank-eyed.', golems: 'The golems grind forward, stone on stone.' };
+const HERO_LINE = { erwin: 'Erwin\u2019s hammer rings out at the front.', gideon: 'Gideon calls the line in among the trees.', fox: 'The Fox is suddenly behind them.', simonus: 'Simonus sings, and the line steadies.', gerren: 'Keeper Gerren pulls the hurt back from the line.', pike: 'Pike shouts something rude. Galley shouts something worse.' };
+const WIN_LINE = { augers: 'The flock breaks and scatters!', wolves: 'The pack turns tail into the woods!', processed: 'The wanderers stop, and lower their hands.', golems: 'The last golem cracks and falls still!', eyrie: 'The eyrie falls!' };
+const heldToasts = [];
+const battlePending = () => S && (S.battles || []).some((b) => b.id > (S.battleSeen || 0));
+function nextBattle() { return S && (S.battles || []).find((b) => b.id > (S.battleSeen || 0)) || null; }
+let battleRun = null;
+function showBattle(B) {
+  const R = G.rng(B.seed || 1);
+  const ours0 = B.sides.reduce((a, o) => a + o.men, 0), ours1 = B.sides.reduce((a, o) => a + o.men1, 0);
+  const hp0 = B.sides.reduce((a, o) => a + o.hp, 0) / B.sides.length, hp1 = B.sides.reduce((a, o) => a + o.hp1, 0) / B.sides.length;
+  const fk = B.foe, fn = FOE_NAME[fk] || ['foe', 'foes'];
+  const where = B.kind === 'eyrie' ? 'at the Auger eyrie' : B.kind === 'hold' ? 'at the old hold' : '';
+  const names = B.sides.map((o) => o.name);
+  // the arena: our folk on the left, theirs on the right, each figure a few of them
+  const side = (cls, fig, n, label) => {
+    const w = el('div', 'bside ' + cls);
+    const figs = el('div', 'bfigs'); const per = Math.max(1, Math.ceil(n / 12)), k = Math.ceil(n / per);
+    for (let i = 0; i < k; i++) { const im = artImg(typeof fig === 'function' ? fig(i) : fig, 'bfig'); im.style.setProperty('--i', i); figs.append(im); }
+    const num = el('div', 'bnum', String(n)); const bar = el('div', 'bbar'); const fill = el('i'); bar.append(fill);
+    w.append(figs, num, el('div', 'blab', label), bar);
+    return { w, figs, num, fill, per };
+  };
+  const ourFig = (i) => { let c = 0; for (const o of B.sides) { const k = Math.ceil(o.men / Math.max(1, Math.ceil(ours0 / 12))); if (i < c + k) return 'fg-c-' + (o.calling || 'farmhands'); c += k; } return 'fg-c-farmhands'; };
+  const us = side('us', ourFig, ours0, names.length > 1 ? 'Your bands' : names[0].replace(/^The /, ''));
+  const them = side('them', FOE_FIG[fk] || 'fg-auger', B.n0, B.kind === 'eyrie' ? 'The eyrie' : B.kind === 'hold' ? 'Stone golems' : fn[1][0].toUpperCase() + fn[1].slice(1));
+  const mid = el('div', 'bmid'); mid.append(el('div', 'bvs', 'vs'));
+  const heroes = B.sides.filter((o) => o.hero);
+  if (heroes.length) { const hp = el('div', 'bheroes'); for (const o of heroes) hp.append(artImg('pt-' + o.hero, 'bhero')); mid.append(hp); }
+  const arena = el('div', 'arena'); arena.append(us.w, mid, them.w);
+  const banner = el('div', 'bbanner'); arena.append(banner);
+  const line = el('p', 'bline', 'The two sides close.');
+  const fell = el('p', 'tiny bfell', '\u00a0');
+  const bb = el('div', 'cbtns');
+  const skip = btn('big', 'Skip to the end', () => finish());
+  bb.append(skip);
+  showCard([el('div', 'kick', `${names.join(' and ')} ${where ? where : 'in battle'}`), el('h2', null, B.kind === 'eyrie' ? 'Storming the eyrie' : B.kind === 'hold' ? 'Breaking the old hold' : `Against ${B.n0} ${B.n0 === 1 ? fn[0] : fn[1]}`), rule(), arena, line, fell, bb], false, 'wide battle');
+  // the rounds: both sides lose a share each round, more near the end for whoever is losing
+  const rounds = 7, ws = (n) => { const a = []; for (let i = 0; i < rounds; i++) a.push(0.4 + R() * (i > rounds - 3 ? 1.6 : 1)); const t = a.reduce((x, y) => x + y, 0); let c = 0; return a.map((v) => (c += v / t)); };
+  const wf = ws(), wu = ws();
+  const lines = [];
+  for (let i = 0; i < rounds - 1; i++) {
+    const o = B.sides[i % B.sides.length];
+    if (i === 1 && heroes.length) lines.push(HERO_LINE[heroes[0].hero] || '');
+    else if (i % 2 === 0) lines.push(`${o.name.replace(/^The /, 'The ')} ${BLOW[o.calling] || BLOW.farmhands}.`);
+    else lines.push(FOE_BLOW[fk] || 'They push back hard.');
+  }
+  lines.push(B.won ? (B.kind === 'eyrie' ? WIN_LINE.eyrie : WIN_LINE[fk] || 'They break and run!') : 'The line breaks. The band falls back to the keep.');
+  let r = 0, done = false;
+  const show = (k) => {
+    const f = Math.round(B.n0 + (B.n1 - B.n0) * wf[k]), u = Math.round(ours0 + (ours1 - ours0) * wu[k]), h = hp0 + (hp1 - hp0) * wu[k];
+    const drop = (S2, n) => { const want = Math.ceil(n / S2.per); [...S2.figs.children].forEach((im, i) => im.classList.toggle('down', i >= want)); };
+    if (+them.num.textContent !== f) { them.num.textContent = String(f); them.num.classList.remove('hit'); void them.num.offsetWidth; them.num.classList.add('hit'); }
+    if (+us.num.textContent !== u) { us.num.textContent = String(u); us.num.classList.remove('hit'); void us.num.offsetWidth; us.num.classList.add('hit'); }
+    drop(them, f); drop(us, u);
+    them.fill.style.width = `${Math.max(0, f / Math.max(1, B.n0) * 100)}%`;
+    us.fill.style.width = `${Math.max(0, h)}%`;
+    line.textContent = lines[k];
+    arena.classList.remove('clash'); void arena.offsetWidth; arena.classList.add('clash');
+  };
+  const finish = () => {
+    if (done) return; done = true; clearInterval(battleRun); battleRun = null;
+    show(rounds - 1);
+    banner.textContent = B.won ? 'Victory' : 'Driven back'; banner.className = 'bbanner on ' + (B.won ? 'won' : 'lost');
+    const lost = ours0 - ours1;
+    fell.textContent = lost ? `${lost} of your folk fell.` : B.won ? 'None of your folk fell.' : 'Your folk are hurt, but none fell.';
+    Snd.play(B.won ? 'fanfare' : 'lament');
+    skip.remove(); bb.append(btn('big', B.won ? 'Carry on' : 'Back to the Reach', () => { S.battleSeen = B.id; hideCard(); flushToasts(); save(); afterCard(); }));
+    fitText(card);
+  };
+  us.fill.style.width = `${hp0}%`; them.fill.style.width = '100%';
+  Snd.play('march');
+  battleRun = setInterval(() => { if (done) return; if (r >= rounds - 1) { finish(); return; } show(r); Snd.play('clash'); r++; }, 850);
+}
+function flushToasts() { while (heldToasts.length) { const t = heldToasts.shift(); toast(t.text, t.kind, t.hero); } }
+// After a card closes: the next battle, hero or scene waiting, if any.
+function afterCard() {
+  if (!S || S.phase !== 'play') return;
+  const nb = nextBattle(); if (nb) { showBattle(nb); return; }
+  if (S.arrivals && S.arrivals.length) showHero(S.arrivals[0]);
+  else if (S.scenes && S.scenes.length) showScene(S.scenes[0]);
+}
 function showScene(sc) {
   const b = el('div', 'cbtns');
   const next = () => { S.scenes.shift(); save(); hideCard(); hud(); };
@@ -2565,8 +2694,14 @@ function showScene(sc) {
       o.addEventListener('click', () => { if (G.petitionAnswer(S, sc.id, an.i)) { Snd.play('tap'); readLog(); next(); } });
       b.append(o);
     }
-    const who = el('div', 'pedhead'); who.append(artImg('fg-t-' + (P.trade || 'hand'), 'pedpt petfig'), el('p', 'hq', P.text));
-    showCard([el('div', 'kick', `${sc.who} comes to the keep`), el('h2', null, P.title), who, rule(), el('div', 'roads petlist', null), b], false, 'wide petition');
+    // The petition's own painted scene, with the face of the one who brings it at its foot.
+    const who = el('div', 'pedhead petscene');
+    const pic = el('div', 'petpic');
+    if (art('lr-pet-' + sc.id)) pic.append(artImg('lr-pet-' + sc.id, 'petround'), artImg(PET_FACE[sc.id] || 'pt-laborer', 'petface'));
+    else pic.append(artImg('fg-t-' + (P.trade || 'hand'), 'pedpt petfig'));
+    who.append(pic, el('p', 'hq', P.text));
+    const kick = el('div', 'kick petkick'); kick.append(artImg('ic-petition', 'kicon'), el('span', null, `${sc.who} comes to the keep`));
+    showCard([kick, el('h2', null, P.title), who, rule(), el('div', 'roads petlist', null), b], false, 'wide petition');
     const list = card.querySelector('.petlist'); for (const o of [...b.querySelectorAll('.petans')]) list.append(o);
     return;
   }
@@ -2969,7 +3104,9 @@ function guideOn() { return !guideState().off; }
 function toggleGuide() { const g = guideState(); g.off = !g.off; guideShown = null; save(); guideTick(true); return !g.off; }
 // "Show me": the nearest good spot for a building, with the build menu open on it.
 // Shorter names for the build tiles, so each fits on one line; the full name shows on the building itself.
-const TILE_NAME = { woodcut: 'Woodcutters', counting: 'Counting', fishery: 'Fishers' };
+const TILE_NAME = { woodcut: 'Woodcutters', counting: 'Counting', fishery: 'Fishers', butts: 'Archery butts', course: 'Running course' };
+const TRAIN_SHORT = { drill: 'Foot bands drill', butts: 'Hunters shoot', course: 'Swift bands run', staffs: 'Wardens drill' };
+const trainWho = (kind) => { const d = G.DISCIPLINES[G.BUILDINGS[kind].train]; const n = d.callings.map((k) => G.CALLINGS[k].name.replace('Keepers\u2019 ', '')); return n.length > 2 ? n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1] : n.join(' and '); };
 const SHORT_NAME = { woodcut: 'woodcutters', quarry: 'a quarry', lodge: 'the lodge', dock: 'the dock', roofs: 'the rooftops', forge: 'the forge', keepers: 'the Keepers', hall: 'the hall', market: 'a market', granary: 'a granary', mine: 'a mine' };
 function showSpot(kind, quarters) {
   const k = G.keepOf(S); let best = null;
@@ -3047,7 +3184,67 @@ function showFolk() {
   const idle = S.folk.filter((p) => !p.band && p.trade === 'idle').length, inBands = S.folk.filter((p) => p.band).length;
   list.append(el('p', 'tiny', `${idle} without work, ${inBands} in bands. Tap anyone walking in the Reach to set their trade or have them practice. Practicing folk learn faster but don't work.`));
   const b = el('div', 'cbtns'); b.append(btn('big', 'Back to the Reach', hideCard));
-  showCard([el('h2', null, 'The folk of the Reach'), el('div', 'kick', `${S.people} souls`), rule(), list, b], true, 'wide treecard');
+  showCard([el('h2', null, 'The folk of the Reach'), folkTabs('t'), rule(), list, b], true, 'wide treecard');
+}
+function folkTabs(on) {
+  const t = el('div', 'seg ttabs');
+  for (const [k, name] of [['t', 'Trades'], ['r', `Everyone (${S.people})`]]) { const b = el('button', on === k ? 'on' : null, name); b.addEventListener('click', () => (k === 't' ? showFolk() : showRoster())); t.append(b); }
+  return t;
+}
+// Milestone 19: everyone in the Reach on one list, to find who is good at what. Filter by what they are
+// doing or by a skill, sort, and tap anyone to see them in the Reach and give them orders.
+const FOLKVIEW = { show: 'all', skill: '', sort: 'skill', page: 0 };
+const rosterPage = () => (innerHeight < 620 ? 5 : innerHeight < 760 && innerWidth < 560 ? 6 : 7);
+function showRoster() {
+  G.syncFolk(S);
+  const bandOf = (p) => p.band && S.bands.find((o) => o.id === p.band);
+  const best = (p) => G.TRADE_ORDER.slice().sort((a, b) => (p.xp[b] || 0) - (p.xp[a] || 0))[0];
+  let list = S.folk.slice();
+  const F = FOLKVIEW;
+  if (F.show === 'idle') list = list.filter((p) => !p.band && p.trade === 'idle');
+  else if (F.show === 'practice') list = list.filter((p) => !p.band && p.practise);
+  else if (F.show === 'bands') list = list.filter((p) => p.band);
+  else if (F.show === 'work') list = list.filter((p) => !p.band && !p.practise && p.trade !== 'idle');
+  const key = (p) => (F.skill ? p.xp[F.skill] || 0 : p.xp[best(p)] || 0);
+  if (F.skill) list = list.filter((p) => (p.xp[F.skill] || 0) > 0);
+  list.sort(F.sort === 'name' ? (a, b) => a.name.localeCompare(b.name) : F.sort === 'trade' ? (a, b) => (a.band ? 'zz' : a.trade).localeCompare(b.band ? 'zz' : b.trade) || key(b) - key(a) : (a, b) => key(b) - key(a) || a.name.localeCompare(b.name));
+  const ROSTER_PAGE = rosterPage();
+  const pages = Math.max(1, Math.ceil(list.length / ROSTER_PAGE));
+  F.page = Math.min(F.page, pages - 1);
+  // the filters: what they're doing, a skill to look for, and the order
+  const bar = el('div', 'rbar');
+  const sel = (opts, val, on) => { const x = document.createElement('select'); x.className = 'rsel'; for (const [v, t] of opts) { const o = document.createElement('option'); o.value = v; o.textContent = t; if (v === val) o.selected = true; x.append(o); } x.addEventListener('change', () => { on(x.value); F.page = 0; showRoster(); }); return x; };
+  bar.append(sel([['all', 'Everyone'], ['work', 'At work'], ['idle', 'Without work'], ['practice', 'Practicing'], ['bands', 'In bands']], F.show, (v) => (F.show = v)),
+    sel([['', 'Any skill'], ...G.TRADE_ORDER.map((t) => [t, `Skilled at ${G.TRADES[t].work.toLowerCase()}`])], F.skill, (v) => (F.skill = v)),
+    sel([['skill', 'Most skilled'], ['name', 'By name'], ['trade', 'By work']], F.sort, (v) => (F.sort = v)));
+  const rows = el('div', 'tree roster'); rows.style.setProperty('--rows', ROSTER_PAGE);
+  for (const p of list.slice(F.page * ROSTER_PAGE, (F.page + 1) * ROSTER_PAGE)) {
+    const bd = bandOf(p), T = G.TRADES[p.trade];
+    const sk = F.skill || best(p), lv = G.skillOf(p, sk);
+    const r = el('button', 'trow rrow');
+    const ic = el('i', 'cic tr'); const tt = bd ? 'band' : p.trade; ic.style.backgroundColor = TRADE_COL[p.trade] || TRADE_COL.idle;
+    ic.style.backgroundImage = `url(art/${bd ? 'fg-c-' + bd.calling : tt === 'scout' ? 'fg-c-scouts' : tt === 'mine' ? 'fg-t-stone' : tt === 'idle' ? 'fg-t-hand' : 'fg-t-' + tt}.webp)`;
+    const t = el('div', 'tt'); t.append(el('b', null, p.name), el('small', null, bd ? `In ${bd.name}` : p.practise ? `Practicing as a ${T ? T.name.toLowerCase() : 'hand'}` : T ? `${T.work}${p.pin ? ', set by you' : ''}` : 'Without work'));
+    const n = el('div', 'tn'); n.append(el('span', lv >= 3 ? 'ok' : null, `${G.SKILL_NAMES[lv]}`), el('small', null, G.TRADES[sk].name));
+    r.append(ic, t, n);
+    r.addEventListener('click', () => findPerson(p));
+    rows.append(r);
+  }
+  if (!list.length) rows.append(el('p', 'tiny', 'Nobody fits that. Try another skill or show everyone.'));
+  const pager = el('div', 'rpager');
+  const prev = btn('bb sm', '\u2039', () => { F.page--; showRoster(); }), nxt = btn('bb sm', '\u203a', () => { F.page++; showRoster(); });
+  prev.disabled = F.page <= 0; nxt.disabled = F.page >= pages - 1; prev.setAttribute('aria-label', 'Previous page'); nxt.setAttribute('aria-label', 'Next page');
+  pager.append(prev, el('span', null, `${list.length} ${list.length === 1 ? 'person' : 'people'} \u00b7 page ${F.page + 1} of ${pages}`), nxt);
+  const b = el('div', 'cbtns'); b.append(btn('big', 'Back to the Reach', hideCard));
+  showCard([el('h2', null, 'The folk of the Reach'), folkTabs('r'), bar, rows, pager, b], true, 'wide treecard rostercard');
+}
+// Show one person in the Reach with their card open; a band's folk open their band.
+function findPerson(p) {
+  hideCard();
+  if (p.band) { const bd = S.bands.find((o) => o.id === p.band); if (bd) { const [wx, wy] = bandXY(bd); [cam.x, cam.y] = [wx, wy]; clampCam(); draw(); openUnit('band', bd.id); } return; }
+  const spot = folkSpots().find((w) => w.p.id === p.id);
+  if (!spot) { status(`${p.name} is indoors just now.`); return; }
+  [cam.x, cam.y] = [spot.x, spot.y]; clampCam(); draw(); openUnit('folk', p.id);
 }
 // Mustering: the folk of one kind of work make up the band, and bring that work's skills.
 function showMuster() {
@@ -3089,6 +3286,24 @@ function showGear(id) {
     go.addEventListener('click', () => { if (G.upgradeGear(S, b, slot)) { Snd.play('upgrade'); readLog(); save(); hud(); showGear(id); } });
     r.append(pips, t, go); list.append(r);
   }
+  // a hero of the Reach can ride with the band: one hero to a band
+  const hr = el('div', 'trow herorow');
+  const ht = el('div', 'tt'); const H = b.hero && G.HERO_BATTLE[b.hero];
+  ht.append(el('b', null, b.hero ? `${G.HEROES[b.hero].name} rides with them` : 'No hero rides with them'), el('small', null, H ? H.text : 'A hero who has settled in the Reach can lead the band.'));
+  const chips = el('div', 'hchips');
+  const here = G.HERO_ORDER.filter((h) => S.heroes && S.heroes[h]);
+  for (const h of here) {
+    const why = G.heroRideWhyNot(S, b, h);
+    const ch = el('button', 'hchip' + (b.hero === h ? ' on' : ''));
+    ch.append(artImg('pt-' + h, 'hcp'));
+    ch.title = G.HEROES[h].name + (why && b.hero !== h ? `: ${why}` : '');
+    ch.setAttribute('aria-label', ch.title);
+    ch.disabled = !!why && b.hero !== h;
+    ch.addEventListener('click', () => { G.setBandHero(S, b, b.hero === h ? null : h); Snd.play(b.hero ? 'horn' : 'tap'); readLog(); save(); showGear(id); });
+    chips.append(ch);
+  }
+  if (!here.length) chips.append(el('span', 'tiny', 'None yet'));
+  hr.append(ht, chips); list.append(hr);
   const C = G.callingOf(b), R = G.rankOf(b), nextR = G.RANKS[G.RANKS.indexOf(R) + 1];
   const vs = Object.entries(C.vs).map(([k, v]) => `\u00d7${v} against ${{ augers: 'Augers', processed: 'gray wanderers', eyrie: 'eyries', hold: 'old holds' }[k]}`);
   const facts = el('p', 'tiny', `${C.name}${vs.length ? ', ' + vs.join(', ') : ''}${C.forest ? ', stronger in forest' : ''}${C.speed ? `, pace \u00d7${C.speed}` : ''}. ${R.name}: ${b.wins || 0} wins${nextR ? `, ${nextR.name.toLowerCase()} at ${nextR.wins}` : ''}. Strength now ${Math.round(G.bandPower(S, b))}.`);
@@ -3165,7 +3380,8 @@ function frame(now) {
       dirty = true; hud(); readLog(); pickMusic(); guideTick();
       if (Math.floor(S.day / 7) !== Math.floor(before / 7)) save();
       if ((popFor || popUnit) && now - lastPop > 400) { lastPop = now; if (!sendArm) renderPop(); }
-      if (S.arrivals && S.arrivals.length && S.phase === 'play') { save(); showHero(S.arrivals[0]); }
+      if (battlePending() && S.phase === 'play') { save(); showBattle(nextBattle()); }
+      else if (S.arrivals && S.arrivals.length && S.phase === 'play') { save(); showHero(S.arrivals[0]); }
       else if (S.scenes && S.scenes.length && S.phase === 'play') { save(); showScene(S.scenes[0]); }
       else if (S.phase === 'yearEnd') { save(); showYearEnd(); }
       else if (S.phase === 'lost') { save(); showLost(); }
@@ -3201,7 +3417,7 @@ function frame(now) {
     shotsSeen = S.totals.shot || 0;
   }
   if (ARROWS.length) dirty = true;
-  if (S && !paused && !cardOpen && now - lastDraw > 66 && (G.weatherOf(S) || S.buildings.some((b) => b.fire > 0))) dirty = true;
+  if (S && !paused && !cardOpen && now - lastDraw > 66 && S.buildings.some((b) => b.fire > 0)) dirty = true;
   if (dirty || now - lastDraw > 1000) { draw(); if (now - lastDraw > 900) drawGlass(side ? $('glass') : $('glass2')); lastDraw = now; dirty = false; }
   requestAnimationFrame(frame);
 }
@@ -3242,4 +3458,4 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   }).catch(() => {});
 }
 // For checks: a way in from tests and the browser console.
-window.__lr = { get S() { return S; }, G, Snd, showMuster, showGear, showFolk, showDeeds, folkSpots, get WALK() { return WALK; }, pickMusic, showTree, guideTick, guideNow, draw, get camGoal() { return camGoal; }, targetBox, hud, openPop, openUnit, begin, setSpeed, setPaused, showYearEnd, showHero, showMenu, showHelp, showRoads, showMaps, showSound, showScene, showCharter, showLord, showLordMaker, closePop, fitToReach, cam, hideCard };
+window.__lr = { get S() { return S; }, G, Snd, showMuster, showGear, showFolk, showRoster, showBattle, findPerson, showDeeds, folkSpots, get WALK() { return WALK; }, pickMusic, showTree, guideTick, guideNow, draw, get camGoal() { return camGoal; }, targetBox, hud, openPop, openUnit, begin, setSpeed, setPaused, showYearEnd, showHero, showMenu, showHelp, showRoads, showMaps, showSound, showScene, showCharter, showLord, showLordMaker, closePop, fitToReach, cam, hideCard };

@@ -233,7 +233,7 @@ body.carded #toasts, body.carded #coach { display: none; }
 /* Quarters and heroes (milestone 3) */
 .hpt { border-radius: 50%; object-fit: cover; border: 2px solid #c9a25a; box-shadow: 0 1px 3px rgba(0,0,0,.35); flex: 0 0 auto; }
 .seg.tabs { margin: 0 0 6px; height: 32px; flex: 0 0 auto; }
-.seg.tabs button { font-size: 13px; }
+.seg.tabs button { font-size: 13px; white-space: nowrap; padding: 0 4px; min-width: 0; }
 #pop.build { height: 484px; }
 .opts.q { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
 .opt .hpt { width: 46px; height: 46px; }
@@ -768,3 +768,105 @@ body.titled .lordbtn, body.carded .lordbtn { visibility: hidden; }
 #card .road.petans:disabled { opacity: .55; }
 #card.petition .cbtns:empty { display: none; }
 #card .pedhead .petfig { object-fit: cover; object-position: 50% 8%; }
+/* v0.22: rain and snow on their own layer, moved by the compositor (no repainting the scene). Each layer
+   drifts sideways on its outer box and falls on its inner box, both by exactly one tile, so it loops. */
+#wx { position: fixed; left: 0; top: 0; bottom: 0; width: 100%; overflow: hidden; pointer-events: none; display: none; }
+#wx.on { display: block; }
+#wx .wl { position: absolute; display: block; will-change: transform; animation: wxx linear infinite; }
+#wx .wl b { position: absolute; inset: 0; display: block; background-repeat: repeat; will-change: transform; animation: wxy linear infinite; }
+#wx.still .wl, #wx.still .wl b { animation-play-state: paused; }
+#wx.snow { opacity: 0.8; }
+#wx.rain { opacity: 0.55; }
+#wx.snow .wl b { background-image: url(art/fx-snowfall.webp); }
+#wx.rain .wl b { background-image: url(art/fx-rain.webp); }
+#wx .wl { --t: 220px; left: calc(var(--t) * -1); top: calc(var(--t) * -1); width: calc(100% + var(--t) * 2); height: calc(100% + var(--t) * 2); }
+#wx .wl b { background-size: var(--t) var(--t); }
+/* snow: big flakes 42px/s down, 12 across; small 28 down, -8 across */
+#wx.snow .a { --t: 220px; --dx: 1; animation-duration: 18.3s; }
+#wx.snow .a b { animation-duration: 5.24s; }
+#wx.snow .b { --t: 143px; --dx: -1; animation-duration: 17.9s; }
+#wx.snow .b b { animation-duration: 5.1s; }
+/* rain: 520 down, -120 across; 380 down, -90 across */
+#wx.rain .a { --t: 180px; --dx: -1; animation-duration: 1.5s; }
+#wx.rain .a b { animation-duration: 0.346s; }
+#wx.rain .b { --t: 126px; --dx: -1; animation-duration: 1.4s; }
+#wx.rain .b b { animation-duration: 0.332s; }
+@keyframes wxx { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(calc(var(--t) * var(--dx)), 0, 0); } }
+@keyframes wxy { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(0, var(--t), 0); } }
+@media (prefers-reduced-motion: reduce) { #wx .wl, #wx .wl b { animation: none; } }
+/* v0.22: a petition shows its painted scene, with the petitioner's face at its foot */
+#card .petscene { gap: 14px; }
+#card .petscene .petpic { position: relative; flex: none; width: 116px; height: 116px; }
+#card .petscene .petround { width: 116px; height: 116px; border-radius: 50%; display: block; }
+#card .petscene .petface { position: absolute; left: -6px; bottom: -6px; width: 50px; height: 50px; border-radius: 50%; object-fit: cover; object-position: 50% 18%; border: 2px solid #8a6d3e; background: #2a1d12; box-shadow: 0 2px 6px rgba(0,0,0,.5); }
+@media (max-width: 420px) { #card .petscene .petpic, #card .petscene .petround { width: 92px; height: 92px; } #card .petscene .petface { width: 40px; height: 40px; } #card .petscene { gap: 10px; } }
+@media (max-height: 520px) { #card .petscene .petpic, #card .petscene .petround { width: 74px; height: 74px; } #card .petscene .petface { width: 32px; height: 32px; left: -4px; bottom: -4px; } }
+#card .petkick { display: flex; align-items: center; justify-content: center; gap: 6px; }
+#card .petkick .kicon { width: 22px; height: 22px; flex: none; }
+/* v0.22: a hero who rides with a band, chosen on the gear card */
+#card .herorow { align-items: center; }
+#card .herorow .hchips { display: flex; gap: 6px; flex: none; }
+#card .hchip { width: 42px; height: 42px; padding: 0; border-radius: 50%; border: 2px solid #8a6d3e; background: #2a1d12; overflow: hidden; cursor: pointer; opacity: .8; }
+#card .hchip .hcp { width: 100%; height: 100%; object-fit: cover; object-position: 50% 15%; display: block; }
+#card .hchip.on { border-color: #f0c35c; box-shadow: 0 0 0 2px rgba(240,195,92,.45); opacity: 1; }
+#card .hchip:disabled { opacity: .35; filter: grayscale(.8); cursor: default; }
+@media (max-width: 420px) { #card .hchip { width: 34px; height: 34px; } #card .herorow .hchips { gap: 4px; } }
+/* v0.22: the battle scene. Our folk on the left, theirs on the right; numbers fall as blows land. */
+#card.battle .arena { position: relative; display: grid; grid-template-columns: 1fr 70px 1fr; align-items: end; gap: 6px; height: 204px; margin: 4px 0 2px; padding: 8px 6px 6px; border-radius: 10px; background: radial-gradient(ellipse at 50% 105%, rgba(150,112,60,.45), rgba(42,29,18,0) 72%), linear-gradient(#3a2818, #22160d); border: 1px solid var(--line); overflow: hidden; }
+#card.battle .bside { display: flex; flex-direction: column; align-items: center; min-width: 0; }
+#card.battle .bfigs { display: flex; flex-wrap: wrap; justify-content: center; align-content: flex-end; gap: 0 3px; height: 104px; width: 100%; }
+#card.battle .bfig { width: 38px; height: 50px; object-fit: contain; transition: opacity .45s, transform .45s, filter .45s; animation: bsway 1.2s ease-in-out infinite alternate; animation-delay: calc(var(--i) * -0.17s); }
+#card.battle .them .bfig { transform: scaleX(-1); }
+#card.battle .us .bfig { transform: none; }
+#card.battle .bfig.down { opacity: .15; filter: grayscale(1); transform: translateY(6px) rotate(70deg); animation: none; }
+#card.battle .them .bfig.down { transform: translateY(6px) scaleX(-1) rotate(70deg); }
+@keyframes bsway { from { translate: 0 0; } to { translate: 0 -2px; } }
+#card.battle .bnum { font: 700 34px/1.1 Fell, Georgia, serif; color: var(--ink); }
+#card.battle .bnum.hit { animation: bhit .45s ease-out; }
+@keyframes bhit { 0% { transform: scale(1.35); color: #f08a6a; } 100% { transform: scale(1); } }
+#card.battle .blab { font-size: 12px; line-height: 1.3; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+#card.battle .bbar { width: 86%; height: 7px; border-radius: 4px; background: rgba(0,0,0,.4); overflow: hidden; margin-top: 3px; }
+#card.battle .bbar i { display: block; height: 100%; width: 100%; background: linear-gradient(#6aa04a, #3f7a2c); transition: width .6s ease-out; }
+#card.battle .them .bbar i { background: linear-gradient(#c04a36, #8a2e22); }
+#card.battle .bmid { display: flex; flex-direction: column; align-items: center; justify-content: center; align-self: center; gap: 6px; }
+#card.battle .bvs { font: 700 18px/1 Fell, Georgia, serif; color: var(--gold); letter-spacing: .05em; }
+#card.battle .bheroes { display: flex; gap: 3px; }
+#card.battle .bhero { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; object-position: 50% 15%; border: 2px solid #c9a45c; background: #2a1d12; }
+#card.battle .arena.clash .bmid::after { content: ''; position: absolute; left: 50%; top: 42%; width: 70px; height: 70px; margin: -35px 0 0 -35px; border-radius: 50%; background: radial-gradient(circle, rgba(255,240,190,.95), rgba(255,200,90,.5) 35%, rgba(255,200,90,0) 70%); animation: bspark .4s ease-out forwards; pointer-events: none; }
+@keyframes bspark { from { transform: scale(.3); opacity: 1; } to { transform: scale(1.3); opacity: 0; } }
+#card.battle .arena.clash .us .bfigs { animation: bpush .4s ease-out; }
+#card.battle .arena.clash .them .bfigs { animation: bpush2 .4s ease-out; }
+@keyframes bpush { 50% { transform: translateX(6px); } }
+@keyframes bpush2 { 50% { transform: translateX(-6px); } }
+#card.battle .bbanner { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 700 40px/1 Fell, Georgia, serif; letter-spacing: .04em; opacity: 0; pointer-events: none; }
+#card.battle .bbanner.on { animation: bban .7s cubic-bezier(.2,1.4,.4,1) forwards; }
+#card.battle .bbanner.won { color: #f6d27a; text-shadow: 0 2px 0 #6b4a1a, 0 0 18px rgba(255,210,110,.8); background: radial-gradient(ellipse, rgba(60,40,15,.55), rgba(60,40,15,0) 70%); }
+#card.battle .bbanner.lost { color: #e6ddd0; text-shadow: 0 2px 0 #2b2420, 0 0 12px rgba(0,0,0,.6); background: radial-gradient(ellipse, rgba(30,30,34,.6), rgba(30,30,34,0) 70%); }
+@keyframes bban { from { opacity: 0; transform: scale(1.6); } to { opacity: 1; transform: scale(1); } }
+#card.battle .bline { min-height: 2.6em; margin: 6px 0 0; font-size: 15px; line-height: 1.3; text-align: center; font-style: italic; }
+#card.battle .bfell { margin: 2px 0 4px; text-align: center; min-height: 1.3em; }
+@media (max-width: 420px) { #card.battle .arena { grid-template-columns: 1fr 44px 1fr; height: 172px; } #card.battle .bfig { width: 24px; height: 34px; } #card.battle .bfigs { height: 80px; gap: 0 1px; } #card.battle .bnum { font-size: 28px; } #card.battle .bbanner { font-size: 32px; } #card.battle .bhero { width: 28px; height: 28px; } }
+@media (max-height: 520px) { #card.battle .arena { height: 118px; } #card.battle .bfigs { height: 46px; } #card.battle .bfig { width: 18px; height: 23px; } #card.battle .bnum { font-size: 24px; } #card.battle .bline { min-height: 1.3em; font-size: 13px; margin-top: 3px; } }
+@media (prefers-reduced-motion: reduce) { #card.battle .bfig { animation: none; } }
+/* v0.22: the roster of everyone, with filters, a skill to look for and an order; seven to a page, no scrolling */
+#card.rostercard .rbar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 6px 0 6px; }
+#card .rsel { width: 100%; min-width: 0; height: 34px; padding: 0 26px 0 10px; border-radius: 8px; border: 1px solid var(--line); background: #3a2818 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23f0c35c'/%3E%3C/svg%3E") no-repeat right 10px center; color: var(--ink); font: 700 13px/1 Nunito, system-ui, sans-serif; appearance: none; -webkit-appearance: none; text-overflow: ellipsis; }
+#card .roster .rrow { width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; background: rgba(0,0,0,.18); border: 1px solid transparent; border-radius: 8px; padding: 4px 8px; min-height: 44px; }
+#card .roster .rrow:hover { border-color: var(--line); }
+#card .roster .rrow .tn { display: flex; flex-direction: column; align-items: flex-end; flex: none; min-width: 84px; }
+#card .roster .rrow .tn small { color: var(--muted); font-size: 11px; line-height: 1.3; }
+#card .roster .rrow .tt small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; line-height: 1.4; }
+#card .roster .rrow .tt { min-width: 0; }
+#card .roster { display: flex; flex-direction: column; gap: 4px; height: calc(var(--rows, 7) * 44px + (var(--rows, 7) - 1) * 4px); }
+#card .rpager { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0 2px; font-size: 13px; color: var(--muted); }
+#card .rpager .bb.sm { flex: 0 0 56px; width: 56px; min-width: 0; height: 36px; padding: 0; font-size: 24px; line-height: 1; }
+@media (max-width: 420px) { #card.rostercard .rbar { grid-template-columns: 1fr 1fr; } #card.rostercard .rbar .rsel:nth-child(3) { grid-column: 1 / -1; } }
+@media (max-height: 700px) { #card .roster .rrow { min-height: 38px; padding: 2px 8px; } #card .roster { height: calc(var(--rows, 7) * 38px + (var(--rows, 7) - 1) * 4px); } }
+@media (max-height: 520px) { #card .roster .rrow { min-height: 30px; } #card .roster { height: calc(var(--rows, 7) * 30px + (var(--rows, 7) - 1) * 4px); } #card .roster .rrow .tt small { display: none; } }
+
+/* the hero row on the gear card: title and portraits on one line; the hero's gift shows below on wide cards only */
+#card .herorow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; text-align: left; }
+#card .herorow .tt { text-align: left; }
+#card .herorow .tt b { display: block; }
+@media (max-width: 560px) { #card .herorow .tt small { display: none; } }
+@media (max-height: 760px) and (max-width: 560px) { #card.treecard .gearrow .tt small:not(.nx) { display: none; } }
