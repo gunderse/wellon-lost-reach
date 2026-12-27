@@ -6,7 +6,7 @@
 // the heroes who settle them. Milestone 4: the Wither, Auger raids, the Processed, and bands.
 // Quarter names, bonuses, every hero line, band names and threat numbers are drafts for Eric.
 
-export const VERSION = '0.23.0';
+export const VERSION = '0.24.0';
 export const SAVE_KEY = 'lr-save';
 
 // The Wellon year as the game counts it, from planting to the end of winter. Month names are
@@ -170,6 +170,33 @@ export const BUILDINGS = {
       { name: 'Wardens\u2019 cloister', cost: { crowns: 180, timber: 60, stone: 40 }, days: 14, drill: 0.25, upkeep: 3 },
     ],
   },
+  // Milestone 21 (drafts): defenses. Walls stop wolves and wanderers until they batter a way through;
+  // stakes slow and hurt anything on foot; archers' posts shoot whatever comes in range, flyers too.
+  wall: {
+    name: 'Palisade', on: ['grass', 'hill'], defense: 'wall',
+    blurb: 'Wolves and gray wanderers can\u2019t climb it: they go round, or batter it down. Augers fly over. Bands fight harder beside a wall.',
+    levels: [
+      { name: 'Palisade', cost: { crowns: 6, timber: 12 }, days: 2, hold: 60 },
+      { name: 'Stone wall', cost: { crowns: 10, timber: 4, stone: 16 }, days: 3, hold: 140 },
+      { name: 'Battlement', cost: { crowns: 16, stone: 26 }, days: 4, hold: 240 },
+    ],
+  },
+  stakes: {
+    name: 'Stakes', on: ['grass', 'hill'], defense: 'stakes',
+    blurb: 'Sharpened stakes in the grass. Anything on foot that crosses them slows to half pace, and some fall.',
+    levels: [
+      { name: 'Stakes', cost: { crowns: 8, timber: 10 }, days: 1 },
+    ],
+  },
+  archers: {
+    name: 'Archers\u2019 post', on: ['grass', 'hill'], defense: 'archers', needs: { people: 20 },
+    blurb: 'Bowmen high on a post shoot at any foe in range, flocks of Augers included.',
+    levels: [
+      { name: 'Archers\u2019 post', cost: { crowns: 40, timber: 40 }, days: 5, range: 3, shots: 1, upkeep: 1 },
+      { name: 'Archers\u2019 tower', cost: { crowns: 80, timber: 30, stone: 40 }, days: 8, range: 3.5, shots: 2, upkeep: 1 },
+      { name: 'Bowmen\u2019s tower', cost: { crowns: 150, timber: 30, stone: 80 }, days: 12, range: 4, shots: 3, upkeep: 2 },
+    ],
+  },
   well: {
     name: 'Well', on: ['grass', 'hill'],
     blurb: 'Water for a bucket line. Fires within four tiles of a well are caught early and put out.',
@@ -234,6 +261,7 @@ export const BUILDINGS = {
   },
 };
 export const TRAIN_ORDER = ['drill', 'butts', 'course', 'staffs'];
+export const DEFENSE_ORDER = ['wall', 'stakes', 'archers'];
 export const DISCIPLINES = { foot: { name: 'Foot', callings: ['farmhands', 'woodcutters', 'quarrymen', 'smiths'], at: 'drill' }, bow: { name: 'Bow', callings: ['hunters'], at: 'butts' }, swift: { name: 'Swift', callings: ['dockhands', 'scouts'], at: 'course' }, ward: { name: 'Ward', callings: ['wardens'], at: 'staffs' } };
 export const BUILD_ORDER = ['field', 'cottage', 'granary', 'woodcut', 'quarry', 'mine', 'fishery', 'pasture', 'well', 'counting', 'market'];
 export const QUARTER_ORDER = ['forge', 'dock', 'roofs', 'hall', 'lodge', 'keepers'];
@@ -505,6 +533,7 @@ export function upgrade(S, b) {
   pay(S, c);
   b.level++;
   b.work = b.workTotal = BUILDINGS[b.kind].levels[b.level].days;
+  if (b.kind === 'wall') { b.hold = null; b.breached = false; }
   return true;
 }
 
@@ -541,6 +570,7 @@ export const TERRAIN = {
 // sfx names a sound for the game to play with the line; voice names a voiced line (voice/<key>.mp3).
 function note(S, text, kind = 'info', sfx = null, voice = null) {
   const e = { year: S.year, day: S.day, text, kind };
+  S.notesMade = (S.notesMade || 0) + 1;
   if (sfx) e.sfx = sfx;
   if (voice) e.voice = voice;
   S.log.push(e);
@@ -794,7 +824,7 @@ export function pathTiles(S) {
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, ny = y + dy, nk = nx + ',' + ny; if (!prev.has(nk) && walk(nx, ny)) { prev.set(nk, x + ',' + y); q.push([nx, ny]); } }
     }
     for (const b of S.buildings) {
-      if (b.kind === 'keep' || b.kind === 'field' || b.work > 0) continue;
+      if (b.kind === 'keep' || b.kind === 'field' || b.work > 0 || BUILDINGS[b.kind].defense) continue;
       const n = sizeOf(b.kind); let best = null;
       for (let y = b.y - 1; y <= b.y + n; y++) for (let x = b.x - 1; x <= b.x + n; x++) if (prev.has(x + ',' + y) && (!best || Math.abs(x - sx) + Math.abs(y - sy) < best[2])) best = [x, y, Math.abs(x - sx) + Math.abs(y - sy)];
       if (!best || best[2] > 14) continue;
@@ -1043,6 +1073,34 @@ export function tick(S, seconds, speed = 1) {
   return n;
 }
 export const stepDays = (S, n) => { for (let i = 0; i < n && S.phase === 'play'; i++) dayStep(S); };
+// v0.24 (draft): from the second year, the season can be skipped in one go. Every day still happens, with
+// the same gains and losses; the bands hold where they are. Returns what changed, for the summary.
+export const SKIP_FROM_YEAR = 2;
+export function skipWhyNot(S) {
+  if (S.phase !== 'play') return 'Not now.';
+  if (S.year < SKIP_FROM_YEAR) return 'From the second year.';
+  if ((S.scenes || []).length || (S.arrivals || []).length) return 'Something is waiting for you first.';
+  return '';
+}
+export function daysToNextSeason(S) {
+  const m = monthOf(S), next = (Math.floor(m / 3) + 1) * 3 * DAYS_PER_MONTH;
+  return Math.max(1, Math.min(next, DAYS_PER_YEAR) - S.day);
+}
+export function skipSeason(S) {
+  if (skipWhyNot(S)) return null;
+  const take = () => ({ people: S.people, grain: Math.round(S.grain), crowns: Math.round(S.crowns), timber: Math.round(S.timber), stone: Math.round(S.stone || 0),
+    built: S.buildings.filter((b) => b.work <= 0).length, ...Object.fromEntries(['stolen', 'fell', 'turned', 'raids', 'arrived', 'left', 'taxes', 'harvest', 'upkeep'].map((k) => [k, S.totals[k] || 0])), battles: S.battleId || 0, log: S.notesMade || 0 });
+  const a = take(), from = SEASONS[Math.floor(monthOf(S) / 3) * 3 / 3] || '', n = daysToNextSeason(S);
+  const season = Math.floor(monthOf(S) / 3);
+  let done = 0;
+  for (let i = 0; i < n && S.phase === 'play'; i++) {
+    dayStep(S); done++;
+    if ((S.scenes || []).some((x) => x.kind === 'tourney' || x.kind === 'petition') || (S.arrivals || []).length) break;
+  }
+  const z = take();
+  const fights = (S.battles || []).filter((b) => b.id > a.battles);
+  return { from: season, a, z, days: done, stopped: done < n && S.phase === 'play', fights: { won: fights.filter((b) => b.won).length, lost: fights.filter((b) => !b.won).length }, notes: (z.log > a.log ? (S.log || []).slice(-(z.log - a.log)) : []).filter((x) => x.kind === 'good' || x.kind === 'bad').slice(-5).map((x) => ({ text: x.text, kind: x.kind })) };
+}
 
 // The year's end: a verdict and the numbers, then the next year begins on the same land.
 export function yearSummary(S) {
@@ -1208,6 +1266,46 @@ export function repairTower(S, t) {
   note(S, 'The old watchtower stands again, its beacon lit. The watch will see flocks coming from far off.', 'good', 'beacon');
   return true;
 }
+// Defenses at work each day. A wall stands while its hold lasts; a breached wall lets foes through until mended.
+const wallAt = (S, x, y) => S.buildings.find((b) => b.kind === 'wall' && b.x === x && b.y === y && (b.work <= 0 || b.level > 0) && !b.breached);
+export const wallHold = (b) => BUILDINGS.wall.levels[b.level].hold;
+export const nearWall = (S, x, y) => S.buildings.some((b) => b.kind === 'wall' && !b.breached && (b.work <= 0 || b.level > 0) && Math.hypot(b.x + 0.5 - x, b.y + 0.5 - y) < 1.6);
+const onStakes = (S, x, y) => S.buildings.some((b) => b.kind === 'stakes' && b.work <= 0 && Math.abs(b.x + 0.5 - x) < 0.9 && Math.abs(b.y + 0.5 - y) < 0.9);
+// One day's march for a foe on foot: it goes round a wall where it can, and batters it where it can't.
+function footStep(S, f, tx, ty, d) {
+  const tryTo = (ang) => { const nx = f.x + Math.cos(ang) * d, ny = f.y + Math.sin(ang) * d; return wallAt(S, Math.floor(nx), Math.floor(ny)) ? null : [nx, ny]; };
+  const a0 = Math.atan2(ty - f.y, tx - f.x), len = Math.hypot(tx - f.x, ty - f.y);
+  if (len <= d && !wallAt(S, Math.floor(tx), Math.floor(ty))) { f.x = tx; f.y = ty; return true; }
+  for (const da of [0, 0.6, -0.6, 1.2, -1.2]) { const p = tryTo(a0 + da); if (p) { f.x = p[0]; f.y = p[1]; return false; } }
+  const w = wallAt(S, Math.floor(f.x + Math.cos(a0) * d), Math.floor(f.y + Math.sin(a0) * d));
+  if (w) {
+    w.hold = (w.hold == null ? wallHold(w) : w.hold) - f.n * FOES[f.kind].each * 6;
+    if (!f.batter) { f.batter = 1; note(S, `${FOES[f.kind].name} are battering at the ${BUILDINGS.wall.levels[w.level].name.toLowerCase()}.`, 'bad', 'alarm'); }
+    if (w.hold <= 0) { w.hold = 0; w.breached = true; note(S, `The ${FOES[f.kind].name.toLowerCase()} broke through the ${BUILDINGS.wall.levels[w.level].name.toLowerCase()}. Tap it to mend it.`, 'bad', 'raid'); }
+  }
+  return false;
+}
+function defenseDaily(S, r) {
+  for (const b of S.buildings) {
+    if (b.kind !== 'archers' || !(b.work <= 0 || b.level > 0) || b.fire > 0) continue;
+    const L = BUILDINGS.archers.levels[b.work <= 0 ? b.level : b.level - 1];
+    let shots = L.shots;
+    for (const f of [...S.foes]) {
+      if (shots <= 0) break;
+      if (!seenFoe(S, f) || Math.hypot(b.x + 0.5 - f.x, b.y + 0.5 - f.y) > L.range) continue;
+      shots--;
+      if (r() > 0.55) continue;
+      f.n -= 1; S.totals.shot = (S.totals.shot || 0) + 1;
+      if (f.n <= 0) { S.foes = S.foes.filter((o) => o !== f); S.totals.turned++; note(S, `The archers brought down the last of the ${FOES[f.kind].name.toLowerCase()}.`, 'good', 'victory'); }
+    }
+  }
+  for (const f of [...S.foes]) if (f.kind !== 'augers' && onStakes(S, f.x, f.y) && r() < 0.4) { f.n -= 1; if (f.n <= 0) { S.foes = S.foes.filter((o) => o !== f); note(S, `The stakes finished the last of the ${FOES[f.kind].name.toLowerCase()}.`, 'good', 'victory'); } }
+}
+export const MEND_WALL = { crowns: 4, timber: 6 };
+export function mendWall(S, b) {
+  if (!b || b.kind !== 'wall' || (!b.breached && (b.hold == null || b.hold >= wallHold(b))) || !canAfford(S, MEND_WALL)) return false;
+  pay(S, MEND_WALL); b.breached = false; b.hold = wallHold(b); return true;
+}
 function towerShots(S, r) {
   for (const t of S.towers || []) {
     if (!t.fixed) continue;
@@ -1359,7 +1457,7 @@ export const bandPower = (S, b, vs = null) => {
   const C = callingOf(b);
   const H = heroWith(b);
   const forest = inForest(S, b.x, b.y) ? 1 + bonus(S, 'forest') + (C.forest || 0) + (H.forest || 0) : 1;
-  const against = stanceOf(b).pow * (H.pow || 1) * (1 + drillOf(S, b.calling)) * (vs && H.vs && H.vs[vs] || 1) * (vs ? (C.vs[vs] || 1) * (vs === 'hold' && !breaksStone(S, b) ? HOLD.unforged : 1) : 1);
+  const against = (nearWall(S, b.x, b.y) ? 1.25 : 1) * stanceOf(b).pow * (H.pow || 1) * (1 + drillOf(S, b.calling)) * (vs && H.vs && H.vs[vs] || 1) * (vs ? (C.vs[vs] || 1) * (vs === 'hold' && !breaksStone(S, b) ? HOLD.unforged : 1) : 1);
   return lordGift(S, 'arms') * (lordCharging(S) ? 1.5 : 1) * b.men * BAND.each * (1 + 2 * bonus(S, 'tools')) * (0.4 + 0.6 * b.hp / 100) * forest * (gearOf(b, 'arms').pow || 1) * (C.pow || 1) * rankOf(b).pow * (1 + 0.05 * bandSkill(S, b)) * (1 + relicBonus(S, 'bands')) * against;
 };
 // Why a band can't take the next step of a kind of gear, or ''.
@@ -1563,10 +1661,12 @@ function unitsDaily(S) {
     }
   }
   if ((S.towers || []).some((t) => t.fixed) && S.foes.length) towerShots(S, rng(S.seed * 3 + S.year * 977 + S.day * 7));
+  if (S.foes.length) defenseDaily(S, rng(S.seed * 5 + S.year * 613 + S.day * 11));
   for (const f of S.foes) {
     f.ox = f.x; f.oy = f.y;
     const tgt = f.target != null ? S.buildings.find((o) => o.id === f.target) || k : k;
-    const there = step(f, tgt.x + 0.5, tgt.y + 0.5, FOES[f.kind].speed);
+    const fs = FOES[f.kind].speed * (f.kind !== 'augers' && onStakes(S, f.x, f.y) ? 0.5 : 1);
+    const there = f.kind === 'augers' ? step(f, tgt.x + 0.5, tgt.y + 0.5, fs) : footStep(S, f, tgt.x + 0.5, tgt.y + 0.5, fs);
     if (!f.warned && seenFoe(S, f)) {
       f.warned = true;
       note(S, f.kind === 'augers' ? `Augers are in sight, heading for the ${BUILDINGS[tgt.kind].levels[tgt.level].name.toLowerCase()}.` : f.kind === 'wolves' ? `Wolves are out of the woods, heading for the ${BUILDINGS[tgt.kind].levels[tgt.level].name.toLowerCase()}.` : 'Gray wanderers are in sight, walking toward the keep.', 'warn', 'alarm');

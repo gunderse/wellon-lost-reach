@@ -456,6 +456,7 @@ function drawBuilding(c, kind, level, px, py, m) {
   if (kind === 'roofs') return drawRoofs(c, px, py, level, m);
   if (kind === 'hall') return drawHall(c, px, py, level, m);
   if (G.BUILDINGS[kind] && G.BUILDINGS[kind].train) return drawYard(c, kind, px, py, level, m);
+  if (kind === 'wall' || kind === 'stakes' || kind === 'archers') return drawDefense(c, kind, px, py, level, m);
 }
 // Training grounds (drafts until painted): a fenced yard of beaten earth, with what that kind of band drills with.
 // A shed comes with the second level, and a banner with the third.
@@ -479,6 +480,44 @@ function drawYard(c, kind, px, py, level, m) {
   // a low fence along the front
   c.strokeStyle = '#6b4a2c'; c.lineWidth = 1.4; c.beginPath(); c.moveTo(px + 1, py + T - 7); c.lineTo(px + T - 1, py + T - 7); c.stroke();
   c.fillStyle = '#4e351f'; for (let i = 0; i <= 4; i++) c.fillRect(px + 1 + i * (T - 2) / 4 - 1, py + T - 10, 2, 8);
+}
+// Defenses (drafts until painted): a wall section that joins its neighbors, a bed of stakes, an archers' post.
+function drawDefense(c, kind, px, py, level, m, bb) {
+  const T = TILE, snowy = m === 9 || m === 10;
+  if (kind === 'stakes') {
+    c.strokeStyle = '#4e351f'; c.lineWidth = 2.2; c.lineCap = 'round';
+    for (let i = 0; i < 9; i++) { const x = px + 8 + (i % 3) * (T - 16) / 2 + (i > 2 && i < 6 ? 6 : 0), y = py + T * 0.45 + Math.floor(i / 3) * T * 0.2; c.beginPath(); c.moveTo(x - 4, y + 4); c.lineTo(x + 3, y - 9); c.stroke(); c.fillStyle = snowy ? '#eef1f1' : '#c9a66b'; c.beginPath(); c.arc(x + 3, y - 9, 1.2, 0, Math.PI * 2); c.fill(); }
+    c.lineCap = 'butt'; return;
+  }
+  if (kind === 'archers') {
+    const h = 30 + level * 10, w = 22 + level * 4, x = px + T / 2 - w / 2, by = py + T - 4;
+    shadow(c, px + T / 2, by, w * 0.7, 4);
+    c.fillStyle = level ? '#8a8780' : '#7d5f3a'; c.fillRect(x + 3, by - h, w - 6, h);
+    c.strokeStyle = 'rgba(0,0,0,.35)'; c.lineWidth = 1; for (let yy = by - h + 6; yy < by; yy += 6) { c.beginPath(); c.moveTo(x + 3, yy); c.lineTo(x + w - 3, yy); c.stroke(); }
+    c.fillStyle = level ? '#6f6c66' : '#5c4128'; c.fillRect(x, by - h - 6, w, 7);
+    for (let i = 0; i < 4; i++) c.fillRect(x + i * (w / 4), by - h - 11, w / 8, 5);
+    pieceW(c, 'fg-archer', px + T / 2, by - h - 4, T * 0.3, m);
+    return;
+  }
+  // a wall section
+  const pal = level === 0, hgt = [18, 22, 26][level];
+  const x0 = px, x1 = px + T, y = py + T * 0.72;
+  c.fillStyle = 'rgba(0,0,0,.25)'; c.fillRect(x0, y, T, 4);
+  if (pal) { for (let x = x0 + 2; x < x1; x += 6) { c.fillStyle = (x / 6) % 2 ? '#7a5634' : '#6b4a2c'; c.fillRect(x, y - hgt, 5, hgt); c.beginPath(); c.moveTo(x, y - hgt); c.lineTo(x + 2.5, y - hgt - 5); c.lineTo(x + 5, y - hgt); c.fill(); } c.fillStyle = '#4e351f'; c.fillRect(x0, y - hgt * 0.55, T, 2.5); }
+  else {
+    c.fillStyle = '#9a968c'; c.fillRect(x0, y - hgt, T, hgt);
+    c.strokeStyle = 'rgba(40,36,30,.35)'; c.lineWidth = 1;
+    for (let r = 0; r < hgt / 6; r++) { const yy = y - hgt + r * 6; c.beginPath(); c.moveTo(x0, yy); c.lineTo(x1, yy); c.stroke(); for (let x = x0 + (r % 2) * 6; x < x1; x += 12) { c.beginPath(); c.moveTo(x, yy); c.lineTo(x, yy + 6); c.stroke(); } }
+    if (level === 2) { c.fillStyle = '#8a867c'; for (let x = x0 + 1; x < x1; x += 10) c.fillRect(x, y - hgt - 6, 6, 6); }
+    if (snowy) { c.fillStyle = 'rgba(240,244,244,.85)'; c.fillRect(x0, y - hgt - (level === 2 ? 6 : 0) - 2, T, 3); }
+  }
+}
+function drawBreach(c, b, m) {
+  const px = b.x * TILE, py = b.y * TILE;
+  if (pieceW(c, 'lr-wall-broken', px + TILE / 2, py + TILE * 0.78, TILE * 1.1, m)) return;
+  const y = py + TILE * 0.72;
+  for (let x = px + 2, i = 0; x < px + TILE; x += 7, i++) { const h = 4 + hash(b.x, b.y, i) * 9; c.fillStyle = b.level ? '#8f8b82' : '#5c4128'; c.fillRect(x, y - h, 5, h); }
+  c.fillStyle = 'rgba(60,45,30,.6)'; for (let i = 0; i < 4; i++) { c.beginPath(); c.ellipse(px + 8 + i * 9, y + 3, 4, 1.6, 0.4, 0, Math.PI * 2); c.fill(); }
 }
 // The hero stands beside their quarter once they have come.
 function drawHero(c, b) {
@@ -809,6 +848,9 @@ function fieldPersp(c, b, m, alpha) {
 // A fringe of upright stalks along the near edge of a field while the crop stands, so it has some height.
 function fieldFringe(c, b, m) {
   if (m < 3 || m > 6 || b.work > 0) return;
+  // Eric's painted row of wheat along the near edge; the drawn stalks looked thin, so without it there is none
+  if (m >= 5) { pieceW(c, 'lr-wheatrow', (b.x + 0.5) * TILE, (b.y + 1) * TILE + 2, TILE * 1.02, m); }
+  return;
   const col = m <= 4 ? mix('#6f9a3a', '#c7a845', (m - 3) / 1.5) : '#d9b453', head = m >= 5 ? '#efd57e' : null;
   const fy = (b.y + 1) * TILE - 2, h = m === 3 ? 4 : m === 4 ? 6 : 7.5;
   c.lineWidth = 1.1;
@@ -1251,28 +1293,38 @@ function propsFor(kind, tx, ty, list) {
       } });
     }
   } else if (kind === 'hill') {
-    const hx = px + TILE / 2, hy = py + TILE * 0.7;
+    const hx = px + TILE / 2 + (hash(tx, ty, 71) - 0.5) * 8, hy = py + TILE * 0.72;
+    const v = Math.floor(hash(tx, ty, 72) * 3) + 1, flip = hash(tx, ty, 73) < 0.5;
     list.push({ x: hx, foot: hy, fn: (c, m) => {
+      // Eric's painted hills, once painted; until then a mound with a shoulder, lit from the upper left
+      if (pieceW(c, 'lr-hill' + v, hx, hy + 4, TILE * (1.35 + hash(tx, ty, 74) * 0.25), m, flip)) return;
       const ht = groundTex('hill', tx, ty, m, G.inReach(S, tx, ty));
-      if (ht) {
-        c.beginPath(); c.ellipse(hx, hy, TILE * 0.62, 22, 0, Math.PI, 0);
-        ht.pat.setTransform(new DOMMatrix([TEXW / ht.size, 0, 0, TEXW / ht.size, 0, 0])); c.fillStyle = ht.pat; c.fill();
-        const sg = c.createLinearGradient(hx - TILE * 0.3, hy - 22, hx + TILE * 0.2, hy);
-        sg.addColorStop(0, 'rgba(255,245,215,.22)'); sg.addColorStop(0.55, 'rgba(0,0,0,0)'); sg.addColorStop(1, 'rgba(0,0,0,.28)');
-        c.fillStyle = sg; c.fill();
-        return;
-      }
-      const g = c.createLinearGradient(0, hy - 22, 0, hy);
-      g.addColorStop(0, shade(m === 9 || m === 10 ? '#dfe3de' : GRASS[m], 0.16)); g.addColorStop(1, shade(m === 9 || m === 10 ? '#cfd4cf' : GRASS[m], -0.08));
-      c.fillStyle = g; c.beginPath(); c.ellipse(hx, hy, TILE * 0.62, 22, 0, Math.PI, 0); c.fill();
+      const w = TILE * (0.62 + hash(tx, ty, 75) * 0.12), h = 17 + hash(tx, ty, 76) * 12, sh = hash(tx, ty, 77) - 0.5;
+      const mound = () => { c.beginPath(); c.moveTo(hx - w, hy);
+        c.bezierCurveTo(hx - w * 0.82, hy - h * 0.55, hx - w * 0.55 + sh * 6, hy - h * 1.02, hx - w * 0.18 + sh * 8, hy - h);
+        c.bezierCurveTo(hx + w * 0.1, hy - h * 0.98, hx + w * 0.22, hy - h * 0.7, hx + w * 0.42, hy - h * 0.66);
+        c.bezierCurveTo(hx + w * 0.7, hy - h * 0.6, hx + w * 0.9, hy - h * 0.3, hx + w, hy); c.closePath(); };
+      // a soft shadow where it meets the ground
+      c.save(); c.fillStyle = 'rgba(30,22,12,.22)'; c.beginPath(); c.ellipse(hx + 4, hy + 1, w * 1.02, 5, 0, 0, Math.PI * 2); c.fill(); c.restore();
+      mound();
+      if (ht) { ht.pat.setTransform(new DOMMatrix([TEXW / ht.size, 0, 0, TEXW / ht.size, 0, 0])); c.fillStyle = ht.pat; }
+      else c.fillStyle = shade(m === 9 || m === 10 ? '#dfe3de' : GRASS[m], 0.05);
+      c.fill();
+      const sg = c.createLinearGradient(hx - w * 0.6, hy - h, hx + w * 0.7, hy);
+      sg.addColorStop(0, 'rgba(255,244,210,.28)'); sg.addColorStop(0.45, 'rgba(255,244,210,0)'); sg.addColorStop(1, 'rgba(20,14,6,.34)');
+      c.fillStyle = sg; mound(); c.fill();
+      // the base fades into the grass, so it doesn't sit on the land like a cutout
+      const fg = c.createLinearGradient(0, hy - 6, 0, hy);
+      fg.addColorStop(0, 'rgba(0,0,0,0)'); fg.addColorStop(1, (m === 9 || m === 10) ? 'rgba(232,236,234,.55)' : 'rgba(90,110,60,.28)');
+      c.fillStyle = fg; mound(); c.fill();
+      if (hash(tx, ty, 78) < 0.6) pieceW(c, 'fx-pebbles', hx + w * 0.35, hy - 1, TILE * 0.22, m);
+      if (m !== 9 && m !== 10 && hash(tx, ty, 79) < 0.5) pieceW(c, 'fx-tuft', hx - w * 0.55, hy, TILE * 0.2, m);
     } });
   } else if (kind === 'grass') {
     const gx = px + 10 + hash(tx, ty, 2) * (TILE - 20), gy = py + 10 + hash(tx, ty, 3) * (TILE - 20);
-    list.push({ x: gx, foot: gy, tuft: true, fn: (c, m) => {
-      if (m === 9 || m === 10) return;
-      c.strokeStyle = shade(GRASS[m], -0.3); c.lineWidth = 1.3;
-      c.beginPath(); c.moveTo(gx - 3, gy); c.lineTo(gx - 1, gy - 6); c.moveTo(gx, gy); c.lineTo(gx + 1, gy - 8); c.moveTo(gx + 3, gy); c.lineTo(gx + 4, gy - 5); c.stroke();
-    } });
+    // a painted tuft now and then (the old pen strokes looked like scratches)
+    if (hash(tx, ty, 80) < 0.42) { const tv = Math.floor(hash(tx, ty, 81) * 2) + 1, tw = TILE * (0.18 + hash(tx, ty, 82) * 0.1);
+      list.push({ x: gx, foot: gy, tuft: true, fn: (c, m) => { if (m === 9 || m === 10) return; if (!pieceW(c, 'lr-tuft' + tv, gx, gy, tw, m, hash(tx, ty, 83) < 0.5)) pieceW(c, 'fx-tuft', gx, gy, tw, m); } }); }
   }
 }
 function draw() {
@@ -1399,9 +1451,10 @@ function draw() {
     props.push({ x: (b.x + n / 2) * TILE, foot: (b.y + n) * TILE, fn: (c, mm) => {
       if (b.work > 0) drawSite(c, b, mm);
       else if (b.burnt) drawBurnt(c, b, mm);
+      else if (b.kind === 'wall' && b.breached) drawBreach(c, b, mm);
       else drawBuilding(c, b.kind, b.level, b.x * TILE, b.y * TILE, mm);
       if (b.fire > 0) drawFire(c, b);
-      if ((b.work <= 0 || b.level > 0) && !b.burnt) drawHero(c, b); pips(c, b); } });
+      if ((b.work <= 0 || b.level > 0) && !b.burnt) drawHero(c, b); if (b.kind !== 'wall' && b.kind !== 'stakes') pips(c, b); } });
   }
   if (S.feastWeeks > 0) { const fx = (k.x + 1.9) * TILE, fy = (k.y + 2.35) * TILE; props.push({ x: fx, foot: fy, fn: (c, mm) => pieceW(c, 'lr-feast', fx, fy, TILE * 0.95, mm) }); }
   if (S.pedlarYear === S.year && G.monthOf(S) === 1) { const fx = (k.x + 3.2) * TILE, fy = (k.y + 1.6) * TILE; props.push({ x: fx, foot: fy, fn: (c, mm) => pieceW(c, 'lr-pedlar', fx, fy, TILE * 1.1, mm) }); }
@@ -1457,7 +1510,7 @@ const NO_ART = new Set();
 for (const h of G.HERO_ORDER) if (!NO_ART.has(h)) for (const k of ['pt', 'fg']) { const im = new Image(); im.src = `art/${k}-${h}.webp`; im.onload = () => { dirty = true; }; HIMG[k + h] = im; }
 // Painted pieces from the Wellon art kit, where the kit already has them. Each has a snowy copy made once, for winter.
 const ART = {};
-for (const n of [...['drill', 'butts', 'course', 'staffs'].flatMap((k) => [1, 2, 3].map((i) => `lr-${k}${i}`)), 'ic-battle', 'fx-clash', 'lr-milestone', 'lr-standard', 'hs-pine', 'hs-pine2', 'fx-pebbles', 'fx-tuft', 'fg-militia', 'fg-processed', 'fg-auger', 'hs-cottage1', 'hs-cottage2',
+for (const n of ['lr-wall1', 'lr-wall2', 'lr-wall3', 'lr-wall-broken', 'lr-stakes', 'lr-archers1', 'lr-archers2', 'lr-archers3', 'lr-hill1', 'lr-hill2', 'lr-hill3', 'lr-tuft1', 'lr-tuft2', 'lr-wheatrow', 'ic-season', 'ic-saves', ...['drill', 'butts', 'course', 'staffs'].flatMap((k) => [1, 2, 3].map((i) => `lr-${k}${i}`)), 'ic-battle', 'fx-clash', 'lr-milestone', 'lr-standard', 'hs-pine', 'hs-pine2', 'fx-pebbles', 'fx-tuft', 'fg-militia', 'fg-processed', 'fg-auger', 'hs-cottage1', 'hs-cottage2',
   'lr-gr-grass', 'lr-gr-hill', 'lr-gr-rock', 'lr-gr-wither', 'lr-sky-spring', 'lr-sky-summer', 'lr-sky-autumn', 'lr-sky-winter',
   'lr-longhouse', 'lr-granary', 'lr-granary2', 'lr-granary3', 'lr-woodcut', 'lr-woodcut2', 'lr-woodcut3', 'lr-quarry', 'lr-quarry2', 'lr-quarry3',
   'lr-counting', 'lr-counting2', 'lr-counting3', 'lr-market', 'lr-market2', 'lr-market3', 'lr-keep', 'lr-farm', 'lr-farm2', 'lr-forge', 'lr-forge2', 'lr-forge3',
@@ -1505,6 +1558,7 @@ function pieceW(c, n, fx, fy, w, m, flip) {
 }
 // Eric's painted buildings, by kind and level.
 const BART = {
+  wall: ['lr-wall1', 'lr-wall2', 'lr-wall3'], stakes: ['lr-stakes'], archers: ['lr-archers1', 'lr-archers2', 'lr-archers3'],
   drill: ['lr-drill1', 'lr-drill2', 'lr-drill3'], butts: ['lr-butts1', 'lr-butts2', 'lr-butts3'], course: ['lr-course1', 'lr-course2', 'lr-course3'], staffs: ['lr-staffs1', 'lr-staffs2', 'lr-staffs3'],
   keep: ['lr-keep'], cottage: ['hs-cottage1', 'hs-cottage2', 'lr-longhouse'], field: [null, 'lr-farm', 'lr-farm2'],
   granary: ['lr-granary', 'lr-granary2', 'lr-granary3'], woodcut: ['lr-woodcut', 'lr-woodcut2', 'lr-woodcut3'], quarry: ['lr-quarry', 'lr-quarry2', 'lr-quarry3'],
@@ -1812,20 +1866,21 @@ function whatItDoes(kind, L) {
 function shortWhat(kind, L) {
   return kind === 'field' ? `Harvest: ${L.grain} a week` : kind === 'cottage' ? `${L.beds} beds` : kind === 'granary' ? `Holds ${L.store}`
     : kind === 'woodcut' ? `${L.timber} timber a week` : kind === 'quarry' ? `${L.stone} stone a week` : kind === 'mine' ? `${L.ore} ore a week` : kind === 'fishery' ? `${L.fish} fish a week` : kind === 'pasture' ? `${L.milk} milk, ${L.wool} wool a week` : kind === 'counting' ? `Holds ${L.chest} more`
-    : kind === 'market' ? 'More tithe' : G.BUILDINGS[kind].train ? TRAIN_SHORT[kind] : G.BUILDINGS[kind].quarter ? `${G.HEROES[G.BUILDINGS[kind].hero].name} settles here` : '';
+    : kind === 'market' ? 'More tithe' : kind === 'wall' ? 'Stops foes on foot' : kind === 'stakes' ? 'Slows foes on foot' : kind === 'archers' ? 'Shoots any foe' : G.BUILDINGS[kind].train ? TRAIN_SHORT[kind] : G.BUILDINGS[kind].quarter ? `${G.HEROES[G.BUILDINGS[kind].hero].name} settles here` : '';
 }
 let buildTab = 'b';
+let buildArm = null; // after a wall or stakes, more taps keep building them
 function buildPop(x, y) {
   const tabs = el('div', 'seg tabs');
   const settled = G.quartersSettled(S);
-  for (const [k, name] of [['b', 'Town'], ['q', `Quarters ${settled}/${G.QUARTER_MAX}`], ['t', 'Training']]) {
+  for (const [k, name] of [['b', 'Town'], ['q', `Quarters ${settled}/${G.QUARTER_MAX}`], ['t', 'Training'], ['d', 'Defense']]) {
     const t = el('button', buildTab === k ? 'on' : null, name);
     t.addEventListener('click', () => { buildTab = k; renderPop(); });
     tabs.append(t);
   }
-  const quarters = buildTab === 'q', training = buildTab === 't';
-  const grid = el('div', quarters || training ? 'opts q' : 'opts');
-  for (const kind of quarters ? G.QUARTER_ORDER : training ? G.TRAIN_ORDER : G.BUILD_ORDER) {
+  const quarters = buildTab === 'q', training = buildTab === 't', defense = buildTab === 'd';
+  const grid = el('div', quarters || training || defense ? 'opts q' : 'opts');
+  for (const kind of quarters ? G.QUARTER_ORDER : training ? G.TRAIN_ORDER : defense ? G.DEFENSE_ORDER : G.BUILD_ORDER) {
     const def = G.BUILDINGS[kind], L = def.levels[0];
     const why = G.whyNot(S, kind, x, y);
     const afford = G.canAfford(S, L.cost);
@@ -1848,6 +1903,7 @@ function buildPop(x, y) {
       Snd.play('build');
       toast(def.quarter ? `Work begins on the ${def.name.toLowerCase()}. ${G.HEROES[def.hero].name} comes when it is done.` : `Work begins on a ${def.name.toLowerCase()}.`, 'info');
       save(); dirty = true; hud(); renderPop(); guideTick();
+      if (kind === 'wall' || kind === 'stakes') { buildArm = kind; closePop(); status(`Tap more ground to keep building ${kind === 'wall' ? 'the palisade' : 'stakes'}. Tap anything else to stop.`); }
     });
     grid.append(o);
   }
@@ -1863,7 +1919,11 @@ function buildingPop(b) {
   const st = G.staffing(S);
   const stats = el('div', 'stats');
   const crew = live && live.jobs ? `${Math.round(live.jobs * st)} of ${live.jobs}` : null;
-  if (b.kind === 'field') {
+  if (def.defense) {
+    if (b.kind === 'wall') { const full = G.wallHold(b), hold = b.breached ? 0 : b.hold == null ? full : Math.round(b.hold); stats.append(stat('Holds', b.breached ? 'Broken through' : `${hold} of ${full}`), stat(next ? `As a ${next.name.toLowerCase()}` : 'Fully upgraded', next ? `Holds ${next.hold}` : `Holds ${L.hold}`)); }
+    else if (b.kind === 'archers') { const l = live || L; stats.append(stat('Shots a day', String(l.shots)), stat('Range', `${l.range} tiles`)); stats.append(stat(next ? `As ${next.name.toLowerCase()}` : 'Fully upgraded', next ? `${next.shots} shots, ${next.range} tiles` : `${L.shots} shots`), stat('Upkeep', `${(live || L).upkeep} a week`)); }
+    else stats.append(stat('Foes on foot', 'Half pace'), stat('Augers', 'Fly over'));
+  } else if (b.kind === 'field') {
     stats.append(stat('Workers', crew || 'None yet'), stat('At harvest', live ? `${Math.round(live.grain * st)} a week` : 'Not planted'));
     const m = month();
     const now = G.HARVEST_MONTHS.includes(m) ? 'Harvest' : G.EARLY_MONTHS.includes(m) ? 'Early crops' : m < 2 ? 'Planting' : m >= 9 ? 'Under snow' : 'Stubble';
@@ -1929,6 +1989,10 @@ function buildingPop(b) {
     up.replaceChildren(`Send a bucket line`); const sm = el('small'); sm.append(costLine({ crowns: G.FIRE.fight, timber: 0 }, true)); up.append(sm);
     up.disabled = S.crowns < G.FIRE.fight;
     up.addEventListener('click', () => { if (G.fightFire(S, b)) { Snd.play('splash'); save(); dirty = true; hud(); renderPop(); } });
+  } else if (b.kind === 'wall' && (b.breached || (b.hold != null && b.hold < G.wallHold(b)))) {
+    up.replaceChildren(b.breached ? 'Mend the breach' : 'Mend the wall'); const sm = el('small'); sm.append(costLine(G.MEND_WALL, true)); up.append(sm);
+    up.disabled = busy || !G.canAfford(S, G.MEND_WALL);
+    up.addEventListener('click', () => { if (G.mendWall(S, b)) { Snd.play('build'); save(); dirty = true; hud(); renderPop(); } });
   } else up.addEventListener('click', () => { if (G.upgrade(S, b)) { Snd.play('upgrade'); setTimeout(guideTick, 50); toast(`Work begins on the ${next.name.toLowerCase()}.`, 'info'); save(); dirty = true; hud(); renderPop(); } });
   const de = el('button', 'bb', demolishArm === b.id && performance.now() < demolishAt ? 'Tap again' : 'Demolish');
   de.addEventListener('click', () => {
@@ -2194,7 +2258,7 @@ function pick(sx, sy) {
 }
 function tap(sx, sy) {
   if (!S || cardOpen) return;
-  const u = sx <= viewW() ? pickUnit(sx, sy) : null;
+  let u = sx <= viewW() ? pickUnit(sx, sy) : null;
   if (sendArm) {
     const b = S.bands.find((o) => o.id === sendArm);
     sendArm = 0; status('');
@@ -2210,8 +2274,19 @@ function tap(sx, sy) {
       closePop(); dirty = true; return;
     }
   }
-  if (u) { if (popUnit && popUnit.type === u.type && popUnit.id === u.id) closePop(); else { openUnit(u.type, u.id); status(''); } return; }
+  // a building wins the tap over one of the folk standing behind it
   const h = pick(sx, sy);
+  if (buildArm) {
+    const k = buildArm;
+    if (!u && h && !h.b) {
+      const why = G.whyNot(S, k, h.x, h.y), cost = G.BUILDINGS[k].levels[0].cost;
+      if (!why && G.canAfford(S, cost) && G.build(S, k, h.x, h.y)) { Snd.play('build'); save(); dirty = true; hud(); status(`Tap more ground to keep building. ${fmt(S.timber)} timber left.`); return; }
+      status(why || 'Not enough in the stores.'); buildArm = null; return;
+    }
+    buildArm = null; status('');
+  }
+  if (u && u.type === 'folk' && h && h.b && h.b.kind !== 'field') { const w = WALK.get(u.id); if (!w || w[1] < (h.b.y + G.sizeOf(h.b.kind)) * TILE - 2) u = null; }
+  if (u) { if (popUnit && popUnit.type === u.type && popUnit.id === u.id) closePop(); else { openUnit(u.type, u.id); status(''); } return; }
   if (!h) { closePop(); return; }
   const { x, y, b } = h;
   const cur = popFor && G.buildingAt(S, popFor.x, popFor.y);
@@ -2451,21 +2526,69 @@ const rule = () => el('div', 'rule');
 
 function showTitle() {
   document.body.classList.add('titled');
-  const saved = loadSave();
+  let saved = loadSave();
+  if (!saved) { for (let n = 1; n <= SLOTS; n++) { const t = loadSave(n); if (t) { setSlot(n); saved = t; break; } } }
   const nodes = [el('div', 'kick', 'A Wellon kingdom builder'), el('h1', null, 'The Lost Reach'), rule(),
     el('p', null, 'A falling star split the Cresswall Bridge, and Wellon lost three provinces. Now the way east is open again, and one of them is yours to settle.')];
   const b = el('div', 'cbtns');
   if (saved) {
     b.append(btn('big', 'Carry on', () => { Snd.start(); begin(saved); }));
-    b.append(btn('big bone', newArm ? 'Tap again to start over' : 'Start a new Reach', () => {
-      if (newArm) { newArm = 0; Snd.start(); showMaps(showTitle); } else { newArm = 1; showTitle(); setTimeout(() => { newArm = 0; }, 3000); }
-    }));
-    nodes.push(el('p', 'tiny', `Saved: year ${saved.year}, ${G.dateText(saved)}, ${saved.people} folk.`));
+    b.append(btn('big bone', 'Saved Reaches', () => { Snd.start(); showSlots(showTitle); }));
+    nodes.push(el('p', 'tiny', `${slotLine(saved)}.`));
   } else b.append(btn('big', 'Begin', () => { Snd.start(); showMaps(showTitle); }));
   b.append(btn('big bone', 'Load from a file', pickFile));
   b.append(libraryBtn());
   nodes.push(b, el('p', 'tiny', `Version ${G.VERSION}`));
   showCard(nodes);
+}
+const nextSeasonName = () => { const q = Math.floor(G.monthOf(S) / 3); return q === 3 ? 'the year\u2019s end' : G.SEASONS[(q + 1) * 3]; };
+// Skip to the next season: every day still happens, then a summary of what the season brought.
+function doSkip() {
+  const before = S.battleId || 0;
+  hideCard(); Snd.play('season');
+  const r = G.skipSeason(S); if (!r) return;
+  S.battleSeen = Math.max(S.battleSeen || 0, S.battleId || 0); seenLog = S.logCount || seenLog; heldToasts.length = 0; void before;
+  save(); hud(); dirty = true;
+  const d = (k) => r.z[k] - r.a[k];
+  const sign = (n) => (n > 0 ? `+${fmt(n)}` : n < 0 ? `\u2212${fmt(-n)}` : '0');
+  const L = el('div', 'ledger season');
+  const row = (label, a, z) => { L.append(el('span', null, label), el('b', z < a ? 'down' : z > a ? 'up' : null, `${fmt(z)} (${sign(z - a)})`)); };
+  row('Folk', r.a.people, r.z.people); row('Grain', r.a.grain, r.z.grain); row('Crowns', r.a.crowns, r.z.crowns); row('Timber', r.a.timber, r.z.timber); row('Stone', r.a.stone, r.z.stone);
+  L.append(el('span', null, 'Finished'), el('b', null, `${Math.max(0, d('built'))} buildings`));
+  L.append(el('span', null, 'Battles'), el('b', null, r.fights.won + r.fights.lost ? `${r.fights.won} won, ${r.fights.lost} lost` : 'None'));
+  if (d('stolen')) L.append(el('span', null, 'Grain stolen'), el('b', 'down', fmt(d('stolen'))));
+  if (d('fell')) L.append(el('span', null, 'Fell'), el('b', 'down', String(d('fell'))));
+  const notes = el('div', 'snotes'); for (const n of r.notes.slice(-3)) notes.append(el('p', 'tiny ' + n.kind, n.text));
+  const b = el('div', 'cbtns'); b.append(btn('big', 'Carry on', () => { hideCard(); afterCard(); if (S.phase === 'yearEnd') showYearEnd(); }));
+  const head = S.phase === 'yearEnd' ? 'The year is done' : r.stopped ? 'Someone is at the keep' : `${G.SEASONS[G.monthOf(S)][0].toUpperCase() + G.SEASONS[G.monthOf(S)].slice(1)} comes to the Reach`;
+  const kick = r.stopped ? `${r.days} ${r.days === 1 ? 'day' : 'days'} passed, then the skip stopped` : `${r.days} days passed`;
+  showCard([...(art('ic-season') ? [artImg('ic-season', 'sicon')] : []), el('div', 'kick', kick), el('h2', null, head), rule(), L, notes, b], false, 'wide seasoncard');
+}
+// The three saved Reaches: carry on with one, clear one, or start a new Reach in an empty one.
+const slotLine = (t) => `${G.mapOf(t).name}, ${t.lord && t.lord.made ? G.lordName(t) + ', ' : ''}year ${t.year}, ${G.dateText(t)}, ${t.people} folk`;
+let clearArm = 0;
+function showSlots(back) {
+  if (S) save();
+  const list = el('div', 'roads slots');
+  for (let n = 1; n <= SLOTS; n++) {
+    const t = loadSave(n);
+    const r = el('div', 'slot' + (n === SLOT && S ? ' cur' : ''));
+    const info = el('div', 'sinfo'); info.append(el('b', null, t ? G.mapOf(t).name : `Reach ${n}`), el('small', null, t ? slotLine(t).replace(/^[^,]*, /, '') : 'Empty'));
+    if (t && t.savedAt) info.append(el('small', 'when', `Saved ${new Date(t.savedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${new Date(t.savedAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`));
+    const acts = el('div', 'sacts');
+    if (t) {
+      acts.append(btn('bb sm', n === SLOT && S ? 'Playing' : 'Play', () => { if (n === SLOT && S) { hideCard(); return; } if (S) save(); setSlot(n); S = null; begin(loadSave(n)); }));
+      const c = btn('bb sm', clearArm === n ? 'Tap again' : 'Clear', () => {
+        if (clearArm === n) { clearArm = 0; try { localStorage.removeItem(slotKey(n)); } catch { /* private */ } if (n === SLOT && S) { S = null; document.body.classList.add('titled'); showTitle(); return; } showSlots(back); }
+        else { clearArm = n; showSlots(back); setTimeout(() => { if (clearArm === n) { clearArm = 0; } }, 3000); }
+      });
+      if (n === SLOT && S) c.disabled = false;
+      acts.append(c);
+    } else acts.append(btn('bb sm', 'New Reach', () => { if (S) save(); setSlot(n); showMaps(() => showSlots(back)); }));
+    r.append(info, acts); list.append(r);
+  }
+  const b = el('div', 'cbtns'); b.append(btn('big bone', 'Back', () => back()));
+  showCard([el('h2', null, 'Saved Reaches'), el('div', 'kick', 'Three Reaches can be kept on this device'), rule(), list, b], false, 'wide slotcard');
 }
 // Back to Ouldeon's library, where every Wellon game is a book. The Reach is saved first.
 function libraryBtn() {
@@ -2519,9 +2642,9 @@ function showMenu() {
   b.append(soundRow());
   b.append(libraryBtn());
   b.append(pair(btn('big bone half', 'Help', showHelp), btn('big bone half', 'Save to a file', exportSave)));
-  b.append(pair(btn('big bone half', 'Load a file', pickFile), btn('big bone half', newArm ? 'Tap again' : 'New Reach', () => {
-    if (newArm) { newArm = 0; showMaps(showMenu); } else { newArm = 1; showMenu(); setTimeout(() => { newArm = 0; }, 3000); }
-  })));
+  b.append(pair(btn('big bone half', 'Load a file', pickFile), btn('big bone half', 'Saved Reaches', () => showSlots(showMenu))));
+  const sw = G.skipWhyNot(S);
+  if (S.year >= G.SKIP_FROM_YEAR) { const sk = btn('big bone', sw || `Skip to ${nextSeasonName()}`, () => doSkip()); sk.disabled = !!sw; b.append(sk); }
   showCard([el('h2', null, 'The Lost Reach'), el('div', 'kick', `${G.mapOf(S).name} · Year ${S.year} · ${G.dateText(S)}`), rule(), b, el('p', 'tiny', `Version ${G.VERSION}`)], true);
 }
 function showHelp() {
@@ -2800,9 +2923,10 @@ function showScene(sc) {
     showCard([el('div', 'kick', `Year ${sc.year}, Greenrise`), el('h2', null, 'A peddler\u2019s cart'), who, list, rule(), b], false, 'wide');
   } else if (sc.kind === 'fair') {
     b.append(btn('big', 'Back to work', next));
-    const L = el('div', 'ledger');
-    for (const w of sc.winners.slice(0, 6)) L.append(el('span', null, `Best ${G.TRADES[w.trade].name.toLowerCase()}`), el('b', null, w.name));
-    if (!sc.winners.length) L.append(el('span', null, 'Games on the green'), el('b', null, 'Everyone'));
+    const L = el('div', 'ledger fairl');
+    const prize = (k, v) => { const d = el('div'); d.append(el('span', null, k), el('b', null, v)); L.append(d); };
+    for (const w of sc.winners.slice(0, 6)) prize(`Best ${G.TRADES[w.trade].name.toLowerCase()}`, w.name);
+    if (!sc.winners.length) prize('Games on the green', 'Everyone');
     Snd.play('feast');
     showCard([el('div', 'kick', `Year ${sc.year}, Graymarch`), el('h2', null, 'The harvest fair'), artImg('lr-fair', 'hbig wide'), L, rule(), el('p', 'tiny', 'Each winner learned from showing their trade, and everyone else from watching. Folk are gladder for a month.'), b]);
   } else {
@@ -3168,7 +3292,7 @@ function guideOn() { return !guideState().off; }
 function toggleGuide() { const g = guideState(); g.off = !g.off; guideShown = null; save(); guideTick(true); return !g.off; }
 // "Show me": the nearest good spot for a building, with the build menu open on it.
 // Shorter names for the build tiles, so each fits on one line; the full name shows on the building itself.
-const TILE_NAME = { woodcut: 'Woodcutters', counting: 'Counting', fishery: 'Fishers', butts: 'Archery butts', course: 'Running course' };
+const TILE_NAME = { woodcut: 'Woodcutters', counting: 'Counting', fishery: 'Fishers', butts: 'Archery butts', course: 'Running course', archers: 'Archers' };
 const TRAIN_SHORT = { drill: 'Foot bands drill', butts: 'Hunters shoot', course: 'Swift bands run', staffs: 'Wardens drill' };
 const trainWho = (kind) => { const d = G.DISCIPLINES[G.BUILDINGS[kind].train]; const n = d.callings.map((k) => G.CALLINGS[k].name.replace('Keepers\u2019 ', '')); return n.length > 2 ? n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1] : n.join(' and '); };
 const SHORT_NAME = { woodcut: 'woodcutters', quarry: 'a quarry', lodge: 'the lodge', dock: 'the dock', roofs: 'the rooftops', forge: 'the forge', keepers: 'the Keepers', hall: 'the hall', market: 'a market', granary: 'a granary', mine: 'a mine' };
@@ -3180,7 +3304,7 @@ function showSpot(kind, quarters) {
     if (!best || d < best.d) best = { x, y, d };
   }
   if (!best) { status(G.quarterNeeds(S, kind) || 'There is no room for that inside the Reach yet.'); return; }
-  buildTab = quarters || G.BUILDINGS[kind].quarter ? 'q' : G.BUILDINGS[kind].train ? 't' : 'b';
+  buildTab = quarters || G.BUILDINGS[kind].quarter ? 'q' : G.BUILDINGS[kind].train ? 't' : G.BUILDINGS[kind].defense ? 'd' : 'b';
   openPop(best.x, best.y);
 }
 function showUpgrade() {
@@ -3413,8 +3537,16 @@ function showTree(tab = 'b') {
 }
 
 // ---------- saving ----------
-function save() { if (!S) return; try { const { logCount, ...rest } = S; void logCount; localStorage.setItem(G.SAVE_KEY, JSON.stringify(rest)); } catch { /* full or private */ } }
-function loadSave() { try { const t = localStorage.getItem(G.SAVE_KEY); return t ? G.restore(t) : null; } catch { return null; } }
+// Three save slots. Slot 1 keeps the old key, so a Reach saved before slots carries on there.
+const SLOTS = 3;
+const slotKey = (n) => (n === 1 ? G.SAVE_KEY : `${G.SAVE_KEY}-${n}`);
+let SLOT = (() => { try { const n = Number(localStorage.getItem('lr-slot')); return n >= 1 && n <= SLOTS ? n : 1; } catch { return 1; } })();
+function setSlot(n) { SLOT = n; try { localStorage.setItem('lr-slot', String(n)); } catch { /* private */ } }
+function save() { if (!S) return; try { S.savedAt = Date.now(); const { logCount, ...rest } = S; void logCount; localStorage.setItem(slotKey(SLOT), JSON.stringify(rest)); } catch { /* full or private */ } }
+function loadSave(n = SLOT) { try { const t = localStorage.getItem(slotKey(n)); return t ? G.restore(t) : null; } catch { return null; } }
+// Save whenever the game is put away, so nothing since the last week is lost.
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') save(); });
+window.addEventListener('pagehide', save);
 document.addEventListener('visibilitychange', () => { if (document.hidden && S) save(); Snd.setHidden(document.hidden); });
 // browsers start sound only after a tap: the first tap anywhere wakes it
 document.addEventListener('pointerdown', function wake() { Snd.start(); document.removeEventListener('pointerdown', wake); }, { once: true });
@@ -3484,6 +3616,11 @@ function frame(now) {
         const f = S.foes.filter((o) => o.kind === 'augers').sort((a, b) => Math.hypot(a.x - t.x, a.y - t.y) - Math.hypot(b.x - t.x, b.y - t.y))[0];
         if (f && Math.hypot(f.x - t.x, f.y - t.y) <= G.TOWER.range + 1) ARROWS.push({ at: now, x0: (t.x + 0.5) * TILE, y0: (t.y + 0.6) * TILE, x1: f.x * TILE, y1: f.y * TILE });
       }
+      for (const t of S.buildings) {
+        if (t.kind !== 'archers' || t.work > 0) continue;
+        const f = S.foes.slice().sort((a, b) => Math.hypot(a.x - t.x, a.y - t.y) - Math.hypot(b.x - t.x, b.y - t.y))[0];
+        if (f && Math.hypot(f.x - t.x, f.y - t.y) <= 4.5) ARROWS.push({ at: now, x0: (t.x + 0.5) * TILE, y0: (t.y + 0.5) * TILE, x1: f.x * TILE, y1: f.y * TILE });
+      }
     }
     shotsSeen = S.totals.shot || 0;
   }
@@ -3529,4 +3666,4 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   }).catch(() => {});
 }
 // For checks: a way in from tests and the browser console.
-window.__lr = { get S() { return S; }, G, Snd, showNeeds, showTourney, showMuster, showGear, showFolk, showRoster, showBattle, findPerson, showDeeds, folkSpots, get WALK() { return WALK; }, pickMusic, showTree, guideTick, guideNow, draw, get camGoal() { return camGoal; }, targetBox, hud, openPop, openUnit, begin, setSpeed, setPaused, showYearEnd, showHero, showMenu, showHelp, showRoads, showMaps, showSound, showScene, showCharter, showLord, showLordMaker, closePop, fitToReach, cam, hideCard };
+window.__lr = { get S() { return S; }, G, Snd, showNeeds, showTourney, showSlots, doSkip, showScene, showMuster, showGear, showFolk, showRoster, showBattle, findPerson, showDeeds, folkSpots, get WALK() { return WALK; }, pickMusic, showTree, guideTick, guideNow, draw, get camGoal() { return camGoal; }, targetBox, hud, openPop, openUnit, begin, setSpeed, setPaused, showYearEnd, showHero, showMenu, showHelp, showRoads, showMaps, showSound, showScene, showCharter, showLord, showLordMaker, closePop, fitToReach, cam, hideCard };

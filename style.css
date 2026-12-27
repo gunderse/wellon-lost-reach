@@ -899,3 +899,31 @@ body.side .needbtn img { width: 20px; height: 20px; }
 @media (max-height: 620px) { #card .needs .trow { padding: 3px 8px; min-height: 0; } #card .needs .ntext { font-size: 12.5px; } }
 @media (max-height: 520px) { #card .herorow .tt small { display: none; } #card.treecard .gearrow .tt small:not(.nx) { display: none; } #card .hchip { width: 30px; height: 30px; } #card .stancerow .stseg { height: 28px; } #card .herorow { padding-top: 2px; padding-bottom: 2px; } }
 @media (max-height: 520px) and (min-width: 640px) { #card .tree.gear { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; } #card .tree.gear .trow.gearrow { grid-template-columns: 12px minmax(0, 1fr) 84px; } }
+/* v0.24: balanced wrapping everywhere. Titles and short labels split into even lines; running text avoids
+   a lone last word; pairs of label and value stay whole. */
+h1, h2, h3, .kick, #card .kick, #pop h3, .stat span, .stat b, button, .opt .on, .why, .tt b, .tt small, .blurb, .hq, .tiny, .bline, .road b, .road span, .road small { text-wrap: balance; }
+p, .blurb, .hq, .tiny { text-wrap: pretty; }
+#card .ledger.season span, #card .ledger.season b { white-space: nowrap; }
+#card .ledger.fairl { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 14px; text-align: center; }
+#card .ledger.fairl > div { display: flex; flex-direction: column; align-items: center; gap: 1px; }
+#card .ledger.fairl > div span { font-size: 12.5px; } #card .ledger.fairl > div b { text-align: center; }
+/* What needs you: the words take the room, the button sits at the end */
+#card .needs .trow { display: grid !important; grid-template-columns: minmax(0, 1fr) auto !important; gap: 10px; }
+#card .needs .trow .bb.sm { width: auto; min-width: 96px; padding: 0 12px; }
+/* costs: room between each amount and the next icon */
+.cost { display: inline-flex; align-items: center; gap: 10px; flex-wrap: nowrap; }
+.cost > span { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+/* saved Reaches */
+#card .slots { display: flex; flex-direction: column; gap: 8px; }
+#card .slot { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: rgba(0,0,0,.2); border: 1px solid transparent; text-align: left; }
+#card .slot.cur { border-color: var(--gold); }
+#card .slot .sinfo { display: flex; flex-direction: column; min-width: 0; }
+#card .slot .sinfo b { font-family: Fell, Georgia, serif; font-weight: 400; font-size: 19px; }
+#card .slot .sinfo small { color: var(--muted); font-size: 12.5px; line-height: 1.35; }
+#card .slot .sinfo small.when { opacity: .8; font-size: 11.5px; }
+#card .slot .sacts { display: flex; flex-direction: column; gap: 6px; }
+#card .slot .sacts .bb.sm { min-width: 104px; }
+/* the season's summary */
+#card.seasoncard .sicon { width: 54px; height: 54px; object-fit: contain; display: block; margin: 0 auto 2px; }
+#card .ledger.season b.up { color: var(--good); } #card .ledger.season b.down { color: var(--bad); }
+#card .snotes { margin: 4px 0; } #card .snotes p { margin: 2px 0; } #card .snotes p.good { color: #cfe3a8; } #card .snotes p.bad { color: #f0b49c; }

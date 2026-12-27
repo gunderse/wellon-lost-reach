@@ -110,6 +110,8 @@ export function start() {
   else if (!stopped() && track.el.paused) { playEl(track.el); fade(track.el, 0, level(), 1200); }
 }
 function sync() {
+  // silence first, then stop the clock: some phones are slow to suspend, and nothing should leak through a pause
+  if (ctx && master) { try { const t = ctx.currentTime; master.gain.cancelScheduledValues(t); master.gain.setValueAtTime(stopped() || !fxOnF ? 0 : FX_GAIN * vol.fx, t); if (world) { world.out.gain.cancelScheduledValues(t); world.out.gain.setValueAtTime(stopped() || !fxOnF ? 0 : WORLD_GAIN * vol.world * worldDuck, t); } } catch { /* closed */ } }
   if (ctx) { try { if (stopped()) ctx.suspend(); else ctx.resume(); } catch { /* not allowed */ } }
   for (const el of [track && track.el, voiceEl]) {
     if (!el) continue;
@@ -307,3 +309,5 @@ export function play(name) {
   try { s.play(); } catch { /* a browser without some node type: stay quiet */ }
 }
 export const SOUND_NAMES = Object.keys(SOUNDS);
+// For the checks: whether the sound is running, and whether the music is playing.
+export const state = () => ({ ctx: ctx ? ctx.state : 'none', music: !!(track && !track.el.paused), held, hidden });
