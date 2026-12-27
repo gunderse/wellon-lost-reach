@@ -1,4 +1,5 @@
-// Sound for The Lost Reach: Eric's music, sound effects made in the browser with Web Audio (no files),
+// Sound for The Lost Reach: Eric's music, Eric's recorded sound effects (sfx/, with sounds made in the browser
+// with Web Audio as the fallback),
 // and voiced lines from voice/ where they have been made (a line with no file plays nothing).
 // Eric's rules, from Defend the Realm: the music sits well under the sound effects and drops further
 // while someone speaks; "Still Burning Strong" plays whenever nothing is fighting; the music pauses only
@@ -95,6 +96,7 @@ function ensure() {
     master = ctx.createGain();
     master.gain.value = fxOnF ? FX_GAIN * vol.fx : 0;
     master.connect(ctx.destination);
+    setTimeout(loadSfx, 0);
     // a little room under everything, so the sounds don't feel boxed in
     const send = ctx.createGain(), dl = ctx.createDelay(0.5), fb = ctx.createGain(), damp = ctx.createBiquadFilter();
     send.gain.value = 0.16; dl.delayTime.value = 0.12; fb.gain.value = 0.26; damp.type = 'lowpass'; damp.frequency.value = 1800;
@@ -199,7 +201,9 @@ function buildWorld() {
     const sl = ctx.createOscillator(), slg = ctx.createGain(); sl.frequency.value = 0.12; slg.gain.value = 0.4; sl.connect(slg); slg.connect(swell.gain); sl.start();
     const rain = loopNoise(5.1), rf = ctx.createBiquadFilter(), rg = ctx.createGain();
     rf.type = 'highpass'; rf.frequency.value = 1800; rg.gain.value = 0; rain.connect(rf); rf.connect(rg); rg.connect(out); rain.start();
-    world = { out, wg, sg, rg };
+    world = { out, wg, sg, rg, rec: {}, synth: {} };
+    // Each made-up bed goes through a gain of its own, so a recorded one can take its place (worldRecorded).
+    worldRecorded();
   } catch { world = null; }
 }
 function worldLevel(d) {
@@ -210,9 +214,15 @@ function worldLevel(d) {
   world.wg.gain.setTargetAtTime(0.5 * worldWant.wind, t, 1.5);
   world.sg.gain.setTargetAtTime(0.7 * worldWant.surf, t, 1.5);
   world.rg.gain.setTargetAtTime(0.9 * (worldWant.rain || 0), t, 1.5);
+  const R = world.rec, day = !worldWant.night;
+  if (R.wind) { world.wg.gain.setTargetAtTime(0, t, 0.8); R.wind.gain.setTargetAtTime(0.9 * worldWant.wind, t, 1.5); }
+  if (R.surf) { world.sg.gain.setTargetAtTime(0, t, 0.8); R.surf.gain.setTargetAtTime(1.1 * worldWant.surf, t, 1.5); }
+  if (R.rain) { world.rg.gain.setTargetAtTime(0, t, 0.8); R.rain.gain.setTargetAtTime(1.1 * (worldWant.rain || 0), t, 1.5); }
+  if (R.birds) R.birds.gain.setTargetAtTime(day ? 0.9 * (worldWant.birds || 0) : 0, t, 2);
+  if (R.night) R.night.gain.setTargetAtTime(worldWant.night && !(worldWant.rain > 0.3) ? 0.6 : 0, t, 2);
 }
 function chirp() {
-  if (!world || !fxOnF || stopped() || !worldWant.birds || vol.world <= 0) return;
+  if (!world || !fxOnF || stopped() || !worldWant.birds || vol.world <= 0 || world.rec.birds) return;
   const t0 = ctx.currentTime, base = 2200 + Math.random() * 1600, n = 2 + Math.floor(Math.random() * 4);
   for (let i = 0; i < n; i++) {
     const o = ctx.createOscillator(), g = ctx.createGain(), at = t0 + i * (0.09 + Math.random() * 0.05);
@@ -298,6 +308,80 @@ const SOUNDS = {
   splash: { gap: 0.8, play: () => { noise({ len: 0.35, vol: 0.18, hi: 1400 }); noise({ at: 0.25, len: 0.3, vol: 0.12, hi: 900 }); tone({ type: 'sine', f: 520, to: 260, len: 0.25, vol: 0.05, at: 0.05 }); } },
   flood: { gap: 2, play: () => { noise({ len: 1.6, vol: 0.18, cut: 380 }); noise({ at: 0.3, len: 1.2, vol: 0.08, hi: 1000 }); tone({ type: 'sine', f: 70, to: 55, len: 1.4, vol: 0.12, cut: 200 }); } },
 };
+
+// ---------- Eric's sound effects (27 Dec, the art kit's export/sfx) ----------
+// Each made-in-the-browser sound above has a recorded one here: [file, volume, longest to play in seconds].
+// They load once sound starts; until one is ready, the old sound plays in its place.
+export const SAMPLES = {
+  tap: ['ui/tap', 0.7],
+  build: ['build/hammer', 1],
+  upgrade: ['build/upgrade', 1],
+  built: ['build/built', 1],
+  pulldown: ['build/demolish', 1],
+  coin: ['coins/coin', 1],
+  harvest: ['build/harvest', 1],
+  settlers: ['build/arrive', 1],
+  feast: ['build/feast', 1],
+  season: ['stings/season', 1],
+  winter: ['stings/winter', 1],
+  muster: ['combat/drums', 1],
+  horn: ['combat/war-horn', 0.9],
+  march: ['combat/march', 0.7, 1.3],
+  alarm: ['stings/alarm', 1],
+  raid: ['foes/raid-horn', 1],
+  victory: ['stings/victory', 1],
+  defeat: ['stings/defeat', 1],
+  clash: ['combat/clash', 0.9],
+  fanfare: ['stings/quest-done', 1],
+  lament: ['stings/defeat', 1],
+  eyrie: ['stings/area-clear', 1],
+  title: ['stings/title', 1],
+  won: ['stings/quest-done', 1],
+  levelup: ['stings/level-up', 1],
+  herocame: ['stings/joins', 1],
+  creak: ['keys/door-creak', 0.8],
+  wither: ['gems/wither', 1],
+  lost: ['stings/defeat', 1],
+  bow: ['combat/bow-shot', 1],
+  cart: ['build/cart', 0.8, 2.0],
+  beacon: ['build/beacon', 1],
+  page: ['ui/page-turn', 0.8],
+  fire: ['build/fire-bell', 1],
+  splash: ['build/splash', 1],
+  flood: ['build/flood', 1],
+};
+const WORLD_LOOPS = { wind: 'world/wind', surf: 'world/sea', rain: 'world/rain', birds: 'world/meadow', night: 'world/forest-night' };
+export const SFX_FILES = [...new Set([...Object.values(SAMPLES).map((x) => x[0]), ...Object.values(WORLD_LOOPS)])].map((n) => `sfx/${n}.mp3`);
+const bufs = new Map(); let sfxLoading = false;
+function loadSfx() {
+  if (sfxLoading || !ctx || typeof fetch !== 'function') return; sfxLoading = true;
+  const names = [...Object.values(WORLD_LOOPS), ...new Set(Object.values(SAMPLES).map((x) => x[0]))];
+  let i = 0;
+  const next = () => { const n = names[i++]; if (!n) return; fetch(`sfx/${n}.mp3`).then((r) => (r.ok ? r.arrayBuffer() : null)).then((ab) => ab && new Promise((ok) => ctx.decodeAudioData(ab, ok, () => ok(null)))).then((b) => { if (b) { bufs.set(n, b); if (Object.values(WORLD_LOOPS).includes(n)) worldRecorded(); } }).catch(() => {}).then(next); };
+  for (let k = 0; k < 4; k++) next();
+}
+function playSample(name) {
+  const m = SAMPLES[name], b = m && bufs.get(m[0]);
+  if (!b) return false;
+  const t = ctx.currentTime, src = ctx.createBufferSource(), g = ctx.createGain();
+  src.buffer = b; g.gain.value = m[1];
+  src.connect(g); g.connect(master); src.start(t);
+  if (m[2] && b.duration > m[2]) { g.gain.setValueAtTime(m[1], t + m[2] - 0.25); g.gain.linearRampToValueAtTime(0.0001, t + m[2]); src.stop(t + m[2] + 0.05); }
+  return true;
+}
+// The world's recorded beds take the place of the made-up ones as they arrive: wind, surf, rain, birdsong by day
+// and crickets with an owl at night.
+function worldRecorded() {
+  if (!world) return;
+  for (const [k, n] of Object.entries(WORLD_LOOPS)) {
+    const b = bufs.get(n); if (!b || world.rec[k]) continue;
+    const src = ctx.createBufferSource(); src.buffer = b; src.loop = true;
+    const g = ctx.createGain(); g.gain.value = 0; src.connect(g); g.connect(world.out); src.start(ctx.currentTime, Math.random() * b.duration);
+    world.rec[k] = g;
+    if (world.synth[k]) world.synth[k].gain.setTargetAtTime(0, ctx.currentTime, 0.8);
+  }
+  worldLevel();
+}
 const lastAt = {};
 export function play(name) {
   if (!fxOnF || stopped()) return;
@@ -306,7 +390,7 @@ export function play(name) {
   const now = ctx.currentTime;
   if (lastAt[name] && now - lastAt[name] < s.gap) return;
   lastAt[name] = now;
-  try { s.play(); } catch { /* a browser without some node type: stay quiet */ }
+  try { if (!playSample(name)) s.play(); } catch { /* a browser without some node type: stay quiet */ }
 }
 export const SOUND_NAMES = Object.keys(SOUNDS);
 // For the checks: whether the sound is running, and whether the music is playing.
