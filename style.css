@@ -870,3 +870,32 @@ body.titled .lordbtn, body.carded .lordbtn { visibility: hidden; }
 #card .herorow .tt b { display: block; }
 @media (max-width: 560px) { #card .herorow .tt small { display: none; } }
 @media (max-height: 760px) and (max-width: 560px) { #card.treecard .gearrow .tt small:not(.nx) { display: none; } }
+/* v0.23: painted clash of steel each round, and the war standard on a win */
+#card.battle .bclash { position: absolute; left: 50%; top: 40%; width: 110px; height: auto; margin: -50px 0 0 -55px; opacity: 0; pointer-events: none; }
+#card.battle .arena.clash .bclash { animation: bclash .5s ease-out; }
+@keyframes bclash { 0% { opacity: 0; transform: scale(.4) rotate(-10deg); } 25% { opacity: 1; } 100% { opacity: 0; transform: scale(1.2) rotate(8deg); } }
+#card.battle .arena.clash .bmid::after { display: none; }
+#card.battle .bbanner { gap: 10px; }
+#card.battle .bbanner .bstd { height: 86%; width: auto; filter: drop-shadow(0 4px 6px rgba(0,0,0,.5)); }
+@media (max-width: 420px) { #card.battle .bclash { width: 80px; margin: -36px 0 0 -40px; } }
+/* v0.23: what needs you, under the lord's button; a band's stance on its gear card */
+.needbtn { position: fixed; z-index: 3; left: 12px; top: 226px; padding: 0; }
+.needbtn img { width: 24px; height: 24px; object-fit: contain; }
+.needbtn b { position: absolute; right: -5px; bottom: -4px; min-width: 18px; height: 18px; border-radius: 9px; background: #8a2e22; color: #fff3d6; font-size: 11px; line-height: 18px; text-align: center; border: 1px solid #f0c35c; }
+.needbtn.none { opacity: .6; } .needbtn.none b { display: none; }
+body.titled .needbtn, body.carded .needbtn { visibility: hidden; }
+body.side .needbtn img { width: 20px; height: 20px; }
+#card .stancerow .stseg { margin: 0; height: 34px; flex: none; }
+#card .stancerow .stseg button { padding: 0 10px; font-size: 13px; white-space: nowrap; }
+@media (max-width: 420px) { #card .stancerow .stseg button { padding: 0 6px; font-size: 12px; } }
+#card .needs .trow { align-items: center; }
+
+#card .snd.play { width: min(360px, 100%); }
+#card .snd.play .sw { flex: 1 1 0; white-space: nowrap; padding: 0 6px; font-size: 13px; }
+@media (max-width: 380px) { #card .snd.play .sw { font-size: 11.5px; padding: 0 3px; } }
+#card .needs .ntext { display: block; font-size: 14px; line-height: 1.35; text-align: left; }
+#card .needs .trow .bb.sm { flex: none; }
+#card .snd.play .sw:first-child { flex-grow: .7; }
+@media (max-height: 620px) { #card .needs .trow { padding: 3px 8px; min-height: 0; } #card .needs .ntext { font-size: 12.5px; } }
+@media (max-height: 520px) { #card .herorow .tt small { display: none; } #card.treecard .gearrow .tt small:not(.nx) { display: none; } #card .hchip { width: 30px; height: 30px; } #card .stancerow .stseg { height: 28px; } #card .herorow { padding-top: 2px; padding-bottom: 2px; } }
+@media (max-height: 520px) and (min-width: 640px) { #card .tree.gear { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; } #card .tree.gear .trow.gearrow { grid-template-columns: 12px minmax(0, 1fr) 84px; } }

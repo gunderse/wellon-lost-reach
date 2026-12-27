@@ -6,7 +6,7 @@
 // the heroes who settle them. Milestone 4: the Wither, Auger raids, the Processed, and bands.
 // Quarter names, bonuses, every hero line, band names and threat numbers are drafts for Eric.
 
-export const VERSION = '0.22.0';
+export const VERSION = '0.23.0';
 export const SAVE_KEY = 'lr-save';
 
 // The Wellon year as the game counts it, from planting to the end of winter. Month names are
@@ -1315,6 +1315,15 @@ export const HERO_BATTLE = {
   pike: { pow: 1.05, crowns: 15, text: 'Pike and Galley pick over every field the band wins, for 15 crowns a win.' },
 };
 export const heroWith = (b) => (b && b.hero && HERO_BATTLE[b.hero]) || {};
+// v0.23 (drafts): how a band fights. Bold hits harder and gets hurt more; careful the other way about.
+export const STANCES = {
+  bold: { name: 'Bold', pow: 1.15, hurt: 1.35, text: 'Hit hard and fast. Stronger, but more get hurt.' },
+  steady: { name: 'Steady', pow: 1, hurt: 1, text: 'Hold the line and keep their heads.' },
+  careful: { name: 'Careful', pow: 0.9, hurt: 0.6, text: 'Keep their shields up. A little weaker, but far fewer get hurt.' },
+};
+export const STANCE_ORDER = ['bold', 'steady', 'careful'];
+export const stanceOf = (b) => STANCES[(b && b.stance) || 'steady'] || STANCES.steady;
+export function setStance(S, b, st) { if (!b || !STANCES[st]) return false; b.stance = st; return true; }
 export function heroRideWhyNot(S, b, h) {
   if (!HERO_BATTLE[h]) return 'Not a hero.';
   if (!S.heroes || !S.heroes[h]) return 'Not in the Reach yet.';
@@ -1343,14 +1352,14 @@ function battleClose(S, kind, foe, at, snap, n0, n1, won) {
 export const gearOf = (b, slot) => GEAR[slot].tiers[Math.min(GEAR[slot].tiers.length - 1, Math.max(0, (b.gear && b.gear[slot]) || 0))];
 export const rankOf = (b) => { let r = RANKS[0]; for (const k of RANKS) if ((b.wins || 0) >= k.wins) r = k; return r; };
 export const bandSpeed = (b) => (callingOf(b).speed || 1) * (gearOf(b, 'kit').speed || 1) * (heroWith(b).speed || 1);
-export const bandHurt = (b) => (gearOf(b, 'armour').hurt || 1) * (callingOf(b).hurt || 1) * (heroWith(b).hurt || 1);
+export const bandHurt = (b) => (gearOf(b, 'armour').hurt || 1) * (callingOf(b).hurt || 1) * (heroWith(b).hurt || 1) * stanceOf(b).hurt;
 // A band can break stone with forged arms, a forge-yard's tools, or a calling that knows stone.
 export const breaksStone = (S, b) => bonus(S, 'tools') > 0 || ((b.gear && b.gear.arms) || 0) >= 2 || !!callingOf(b).stone;
 export const bandPower = (S, b, vs = null) => {
   const C = callingOf(b);
   const H = heroWith(b);
   const forest = inForest(S, b.x, b.y) ? 1 + bonus(S, 'forest') + (C.forest || 0) + (H.forest || 0) : 1;
-  const against = (H.pow || 1) * (1 + drillOf(S, b.calling)) * (vs && H.vs && H.vs[vs] || 1) * (vs ? (C.vs[vs] || 1) * (vs === 'hold' && !breaksStone(S, b) ? HOLD.unforged : 1) : 1);
+  const against = stanceOf(b).pow * (H.pow || 1) * (1 + drillOf(S, b.calling)) * (vs && H.vs && H.vs[vs] || 1) * (vs ? (C.vs[vs] || 1) * (vs === 'hold' && !breaksStone(S, b) ? HOLD.unforged : 1) : 1);
   return lordGift(S, 'arms') * (lordCharging(S) ? 1.5 : 1) * b.men * BAND.each * (1 + 2 * bonus(S, 'tools')) * (0.4 + 0.6 * b.hp / 100) * forest * (gearOf(b, 'arms').pow || 1) * (C.pow || 1) * rankOf(b).pow * (1 + 0.05 * bandSkill(S, b)) * (1 + relicBonus(S, 'bands')) * against;
 };
 // Why a band can't take the next step of a kind of gear, or ''.
@@ -1963,6 +1972,50 @@ export function petitionAnswer(S, id, i) {
   lordXp(S, 4 + (a.xp || 0));
   return true;
 }
+// Milestone 20 (drafts): the Highsun tourney. Once a year, in the second week of Highsun, bands from other
+// Reaches ride in to test yours. Choose one band to enter: three bouts, each harder, nobody killed. Each
+// bout won brings crowns, and the champions bring the whole Reach glad hearts and a win for the band.
+export const TOURNEY = { month: 3, base: 16, perYear: 4, rounds: [0.75, 1.05, 1.4], prize: [40, 80, 150], mood: 8,
+  rivals: ['The Saltmere Hooks', 'The Cresswall Pikes', 'The Ashenmoor Wardens', 'The Narrows Lancers', 'The Holdfast Shields', 'The Thornbury Bows'] };
+export const tourneyPower = (S, i) => (TOURNEY.base + TOURNEY.perYear * (S.year - 1)) * TOURNEY.rounds[i];
+function tourneyWatch(S) {
+  if (monthOf(S) !== TOURNEY.month || S.day % DAYS_PER_MONTH < 7 || S.tourneyYear === S.year || S.phase !== 'play') return;
+  if (!S.bands.some((b) => b.train <= 0)) return;
+  if ((S.scenes || []).some((x) => x.kind === 'tourney')) return;
+  S.tourneyYear = S.year;
+  S.scenes.push({ kind: 'tourney', year: S.year });
+  note(S, 'Bands from other Reaches have ridden in for the Highsun tourney.', 'good', 'horn');
+}
+export function tourneyRivals(S) {
+  const r = rng(S.seed * 53 + S.year * 7), pool = TOURNEY.rivals.slice(), out = [];
+  for (let i = 0; i < 3; i++) out.push(pool.splice(Math.floor(r() * pool.length), 1)[0]);
+  return out;
+}
+// Enter one band: every bout is fought now and written down for the battle scenes. Returns bouts won.
+export function enterTourney(S, b) {
+  if (!b || b.train > 0 || S.tourneyDone === S.year) return -1;
+  S.tourneyDone = S.year;
+  const r = rng(S.seed * 97 + S.year * 31 + b.id), names = tourneyRivals(S);
+  let won = 0, crowns = 0;
+  for (let i = 0; i < TOURNEY.rounds.length; i++) {
+    const snap = battleOpen(S, [b]);
+    const bp = bandPower(S, b) * (0.85 + r() * 0.3), op = tourneyPower(S, i);
+    const win = bp >= op;
+    b.hp = Math.max(20, b.hp - Math.round((win ? 10 : 20) * bandHurt(b)));
+    const n0 = BAND.men + i * 2;
+    battleClose(S, 'tourney', 'band', { x: b.x, y: b.y }, snap, n0, win ? 0 : Math.max(1, Math.round(n0 * (1 - bp / op))), win);
+    const B = S.battles[S.battles.length - 1]; B.rival = names[i]; B.round = i + 1;
+    if (!win) break;
+    won++; crowns += TOURNEY.prize[i];
+  }
+  if (crowns) { S.crowns += crowns; clampCrowns(S); }
+  if (won === TOURNEY.rounds.length) { S.mood = Math.min(100, S.mood + TOURNEY.mood); b.wins = (b.wins || 0) + 1; lordXp(S, 20); note(S, `${b.name} are champions of the Highsun tourney, and bring home ${crowns} crowns.`, 'good', 'won'); }
+  else if (won) note(S, `${b.name} won ${won} ${won === 1 ? 'bout' : 'bouts'} at the tourney, and ${crowns} crowns.`, 'good', 'coin');
+  else note(S, `${b.name} were beaten in the first bout of the tourney. There is always next Highsun.`, 'info');
+  S.scenes = (S.scenes || []).filter((x) => x.kind !== 'tourney');
+  return won;
+}
+export function skipTourney(S) { S.tourneyDone = S.year; S.scenes = (S.scenes || []).filter((x) => x.kind !== 'tourney'); note(S, 'The Reach watched the tourney from the side this year.', 'info'); }
 function petitionWatch(S) {
   if (!S.lord || !S.lord.made || S.people < 10 || S.phase !== 'play') return;
   const m = monthOf(S), dm = S.day % DAYS_PER_MONTH;
@@ -1981,6 +2034,7 @@ function petitionWatch(S) {
 function weeklyWonders(S) {
   pedlarWatch(S);
   petitionWatch(S);
+  tourneyWatch(S);
   if (!S.seen.bridge && bridgeBuilt(S) && S.tiles.includes('ford')) { S.seen.bridge = true; note(S, 'The woodcutters have put a timber bridge over the ford. Bands walk worn paths a quarter faster too.', 'good', 'built'); }
   firesWeekly(S);
   if (monthOf(S) === 0 || S.day < 7 || Object.keys(S.heroes).some((h) => !S.tasks[h] || S.tasks[h].year !== S.year)) offerTasks(S);
@@ -2009,7 +2063,7 @@ export function restore(text) {
     if (!Array.isArray(S.relics)) S.relics = []; S.relics = S.relics.filter((r) => RELICS[r]);
     if (!S.tasks || typeof S.tasks !== 'object') S.tasks = {};
     if (S.star && !Number.isFinite(S.star.x)) S.star = null; if (S.star === undefined) S.star = null;
-    for (const k of ['starIron', 'fairYear', 'fairWeeks', 'papers', 'pedlarYear', 'seedYear', 'floodYear', 'petitionAt']) if (!Number.isFinite(S[k])) S[k] = 0;
+    for (const k of ['starIron', 'fairYear', 'fairWeeks', 'papers', 'pedlarYear', 'seedYear', 'floodYear', 'petitionAt', 'tourneyYear', 'tourneyDone', 'battleId']) if (!Number.isFinite(S[k])) S[k] = 0;
     if (!MAPS[S.map]) S.map = 'vale';
     // v0.22: worn ways and battle reports. An older Reach keeps its paths, already worn to tracks.
     if (!S.wear || typeof S.wear !== 'object') { S.wear = {}; for (const key of pathTiles(S)) S.wear[key] = WEAR.track; }

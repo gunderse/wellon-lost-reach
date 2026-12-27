@@ -1406,6 +1406,12 @@ function draw() {
   if (S.feastWeeks > 0) { const fx = (k.x + 1.9) * TILE, fy = (k.y + 2.35) * TILE; props.push({ x: fx, foot: fy, fn: (c, mm) => pieceW(c, 'lr-feast', fx, fy, TILE * 0.95, mm) }); }
   if (S.pedlarYear === S.year && G.monthOf(S) === 1) { const fx = (k.x + 3.2) * TILE, fy = (k.y + 1.6) * TILE; props.push({ x: fx, foot: fy, fn: (c, mm) => pieceW(c, 'lr-pedlar', fx, fy, TILE * 1.1, mm) }); }
   if (S.bands.some((b) => b.train <= 0 && !b.goal && b.tx == null && Math.hypot(b.x - k.x - 1, b.y - k.y - 2.2) < 1.5)) { const fx = (k.x - 0.25) * TILE, fy = (k.y + 2.55) * TILE; props.push({ x: fx, foot: fy, fn: (c, mm) => pieceW(c, 'lr-campfire', fx, fy, TILE * 0.42, mm) }); }
+  // a road earns the odd milestone on its verge
+  for (const key in S.wear || {}) { if (G.wayLevel(S.wear[key]) < 3) continue; const [px, py] = key.split(',').map(Number); if (hash(px, py, 57) > 0.16) continue;
+    const side = G.wayLevel(G.wearAt(S, (px + 1) + ',' + py)) ? -1 : 1, nx = px + (side > 0 ? 1 : -1);
+    if (G.tileAt(S, nx, py) !== 'grass' || G.buildingAt(S, nx, py)) continue;
+    const sx = (px + (side > 0 ? 0.96 : 0.04)) * TILE, sy = (py + 0.7) * TILE;
+    props.push({ x: sx, foot: sy, fn: (c, mm) => pieceW(c, 'lr-milestone', sx, sy, TILE * 0.3, mm) }); }
   if ((m === 9 || m === 10) && S.people >= 8) { const sx = (k.x + 2.7) * TILE, sy = (k.y + 2.9) * TILE; if (!G.buildingAt(S, k.x + 2, k.y + 2)) props.push({ x: sx, foot: sy, fn: (c, mm) => pieceW(c, 'lr-snowman', sx, sy, TILE * 0.3, mm) }); }
   if (S.lord && S.lord.made) {
     const b0 = G.lordCharging(S) && S.bands[0];
@@ -1451,7 +1457,7 @@ const NO_ART = new Set();
 for (const h of G.HERO_ORDER) if (!NO_ART.has(h)) for (const k of ['pt', 'fg']) { const im = new Image(); im.src = `art/${k}-${h}.webp`; im.onload = () => { dirty = true; }; HIMG[k + h] = im; }
 // Painted pieces from the Wellon art kit, where the kit already has them. Each has a snowy copy made once, for winter.
 const ART = {};
-for (const n of ['hs-pine', 'hs-pine2', 'fx-pebbles', 'fx-tuft', 'fg-militia', 'fg-processed', 'fg-auger', 'hs-cottage1', 'hs-cottage2',
+for (const n of [...['drill', 'butts', 'course', 'staffs'].flatMap((k) => [1, 2, 3].map((i) => `lr-${k}${i}`)), 'ic-battle', 'fx-clash', 'lr-milestone', 'lr-standard', 'hs-pine', 'hs-pine2', 'fx-pebbles', 'fx-tuft', 'fg-militia', 'fg-processed', 'fg-auger', 'hs-cottage1', 'hs-cottage2',
   'lr-gr-grass', 'lr-gr-hill', 'lr-gr-rock', 'lr-gr-wither', 'lr-sky-spring', 'lr-sky-summer', 'lr-sky-autumn', 'lr-sky-winter',
   'lr-longhouse', 'lr-granary', 'lr-granary2', 'lr-granary3', 'lr-woodcut', 'lr-woodcut2', 'lr-woodcut3', 'lr-quarry', 'lr-quarry2', 'lr-quarry3',
   'lr-counting', 'lr-counting2', 'lr-counting3', 'lr-market', 'lr-market2', 'lr-market3', 'lr-keep', 'lr-farm', 'lr-farm2', 'lr-forge', 'lr-forge2', 'lr-forge3',
@@ -1499,6 +1505,7 @@ function pieceW(c, n, fx, fy, w, m, flip) {
 }
 // Eric's painted buildings, by kind and level.
 const BART = {
+  drill: ['lr-drill1', 'lr-drill2', 'lr-drill3'], butts: ['lr-butts1', 'lr-butts2', 'lr-butts3'], course: ['lr-course1', 'lr-course2', 'lr-course3'], staffs: ['lr-staffs1', 'lr-staffs2', 'lr-staffs3'],
   keep: ['lr-keep'], cottage: ['hs-cottage1', 'hs-cottage2', 'lr-longhouse'], field: [null, 'lr-farm', 'lr-farm2'],
   granary: ['lr-granary', 'lr-granary2', 'lr-granary3'], woodcut: ['lr-woodcut', 'lr-woodcut2', 'lr-woodcut3'], quarry: ['lr-quarry', 'lr-quarry2', 'lr-quarry3'],
   counting: ['lr-counting', 'lr-counting2', 'lr-counting3'], market: ['lr-market', 'lr-market2', 'lr-market3'], forge: ['lr-forge', 'lr-forge2', 'lr-forge3'],
@@ -1570,7 +1577,7 @@ function setChip(id, val, extra, cls) {
   c.className = 'chip' + (cls ? ' ' + cls : '');
 }
 function hud() {
-  lordUi();
+  lordUi(); needUi();
   if (!S) return;
   panel();
   $('month').textContent = G.MONTHS[month()];
@@ -2381,7 +2388,7 @@ function setPaused(p) {
   dirty = true;
 }
 $('pause').addEventListener('click', () => setPaused(!paused));
-function viewUi() { const v = $('view'); v.classList.toggle('on', topDown); v.setAttribute('aria-label', topDown ? 'Switch to the drone view' : 'Switch to the top-down grid'); v.title = topDown ? 'Drone view' : 'Top-down grid'; v.style.top = `${topBand() + 8}px`; const lb = $('lordbtn'); if (lb) lb.style.top = `${topBand() + 58}px`; }
+function viewUi() { const v = $('view'); v.classList.toggle('on', topDown); v.setAttribute('aria-label', topDown ? 'Switch to the drone view' : 'Switch to the top-down grid'); v.title = topDown ? 'Drone view' : 'Top-down grid'; v.style.top = `${topBand() + 8}px`; const lb = $('lordbtn'); if (lb) lb.style.top = `${topBand() + 58}px`; const nb = $('needbtn'); if (nb) nb.style.top = `${topBand() + 108}px`; }
 function setView(top) {
   topDown = top; try { localStorage.setItem('lr-view', top ? 'top' : 'drone'); } catch { /* private */ }
   for (const g of GTEX.values()) g.month = -1; // patterns are rebuilt for the new view
@@ -2389,6 +2396,7 @@ function setView(top) {
 }
 $('view').addEventListener('click', () => setView(!topDown));
 $('lordbtn').addEventListener('click', () => { Snd.play('tap'); closePop(); showLord(); });
+$('needbtn').addEventListener('click', () => { Snd.play('tap'); closePop(); showNeeds(); });
 function musicUi() { $('music').classList.toggle('off', !Snd.musicOn()); }
 $('music').addEventListener('click', () => { Snd.toggleMusic(); musicUi(); });
 $('menu').addEventListener('click', () => showMenu());
@@ -2479,6 +2487,9 @@ function soundRow() {
   return r;
 }
 // How loud the music, the effects and the world are, and whether the voices speak.
+// Play options, kept on this device: whether battles play out, and slowing to 1x when a foe comes in sight.
+const OPT = (() => { try { return { battles: true, slow: true, ...JSON.parse(localStorage.getItem('lr-opts') || '{}') }; } catch { return { battles: true, slow: true }; } })();
+function saveOpt() { try { localStorage.setItem('lr-opts', JSON.stringify(OPT)); } catch { /* private */ } }
 function showSound(back) {
   const list = el('div', 'vols');
   const row = (label, key, hint) => {
@@ -2492,9 +2503,11 @@ function showSound(back) {
   };
   list.append(row('Music', 'music', 'Kept under effects'), row('Effects', 'fx', 'Building and bands'), row('The world', 'world', 'Wind, birds, sea'));
   const vo = el('button', 'sw' + (Snd.voicesOn() ? ' on' : ''), 'Voices'); vo.addEventListener('click', () => { Snd.toggleVoices(); vo.classList.toggle('on', Snd.voicesOn()); });
-  const vr = el('div', 'snd'); vr.append(vo);
+  const wb = el('button', 'sw' + (OPT.battles ? ' on' : ''), 'Watch battles'); wb.addEventListener('click', () => { OPT.battles = !OPT.battles; saveOpt(); wb.classList.toggle('on', OPT.battles); });
+  const sf = el('button', 'sw' + (OPT.slow ? ' on' : ''), 'Slow for foes'); sf.addEventListener('click', () => { OPT.slow = !OPT.slow; saveOpt(); sf.classList.toggle('on', OPT.slow); });
+  const vr = el('div', 'snd play'); vr.append(vo, wb, sf);
   const b = el('div', 'cbtns'); b.append(btn('big', 'Done', () => back()));
-  showCard([el('h2', null, 'Sound'), rule(), list, vr, el('p', 'tiny', 'Music pauses only when you pause the game. Voices are still to come for most lines.'), b], !!S);
+  showCard([el('h2', null, 'Sound'), rule(), list, vr, el('p', 'tiny', 'Music pauses only when you pause the game. With Slow for foes, the game drops to 1x when a foe comes in sight.'), b], !!S);
 }
 function showMenu() {
   if (!S) return;
@@ -2599,7 +2612,7 @@ const FOE_BLOW = { augers: 'The Augers dive with their talons.', wolves: 'The wo
 const HERO_LINE = { erwin: 'Erwin\u2019s hammer rings out at the front.', gideon: 'Gideon calls the line in among the trees.', fox: 'The Fox is suddenly behind them.', simonus: 'Simonus sings, and the line steadies.', gerren: 'Keeper Gerren pulls the hurt back from the line.', pike: 'Pike shouts something rude. Galley shouts something worse.' };
 const WIN_LINE = { augers: 'The flock breaks and scatters!', wolves: 'The pack turns tail into the woods!', processed: 'The wanderers stop, and lower their hands.', golems: 'The last golem cracks and falls still!', eyrie: 'The eyrie falls!' };
 const heldToasts = [];
-const battlePending = () => S && (S.battles || []).some((b) => b.id > (S.battleSeen || 0));
+const battlePending = () => { if (!S) return false; if (!OPT.battles) { const last = (S.battles || []).filter((b) => b.kind !== 'tourney').pop(); if (last && last.id > (S.battleSeen || 0) && !(S.battles || []).some((b) => b.kind === 'tourney' && b.id > (S.battleSeen || 0))) { S.battleSeen = last.id; flushToasts(); } } return (S.battles || []).some((b) => b.id > (S.battleSeen || 0)); };
 function nextBattle() { return S && (S.battles || []).find((b) => b.id > (S.battleSeen || 0)) || null; }
 let battleRun = null;
 function showBattle(B) {
@@ -2607,7 +2620,8 @@ function showBattle(B) {
   const ours0 = B.sides.reduce((a, o) => a + o.men, 0), ours1 = B.sides.reduce((a, o) => a + o.men1, 0);
   const hp0 = B.sides.reduce((a, o) => a + o.hp, 0) / B.sides.length, hp1 = B.sides.reduce((a, o) => a + o.hp1, 0) / B.sides.length;
   const fk = B.foe, fn = FOE_NAME[fk] || ['foe', 'foes'];
-  const where = B.kind === 'eyrie' ? 'at the Auger eyrie' : B.kind === 'hold' ? 'at the old hold' : '';
+  const T = B.kind === 'tourney', last = T && (!B.won || B.round === G.TOURNEY.rounds.length);
+  const where = B.kind === 'eyrie' ? 'at the Auger eyrie' : B.kind === 'hold' ? 'at the old hold' : T ? 'at the Highsun tourney' : '';
   const names = B.sides.map((o) => o.name);
   // the arena: our folk on the left, theirs on the right, each figure a few of them
   const side = (cls, fig, n, label) => {
@@ -2620,18 +2634,20 @@ function showBattle(B) {
   };
   const ourFig = (i) => { let c = 0; for (const o of B.sides) { const k = Math.ceil(o.men / Math.max(1, Math.ceil(ours0 / 12))); if (i < c + k) return 'fg-c-' + (o.calling || 'farmhands'); c += k; } return 'fg-c-farmhands'; };
   const us = side('us', ourFig, ours0, names.length > 1 ? 'Your bands' : names[0].replace(/^The /, ''));
-  const them = side('them', FOE_FIG[fk] || 'fg-auger', B.n0, B.kind === 'eyrie' ? 'The eyrie' : B.kind === 'hold' ? 'Stone golems' : fn[1][0].toUpperCase() + fn[1].slice(1));
+  const them = side('them', T ? 'fg-militia' : FOE_FIG[fk] || 'fg-auger', B.n0, T ? (B.rival || 'The Rivals').split(' ')[1] : B.kind === 'eyrie' ? 'The eyrie' : B.kind === 'hold' ? 'Stone golems' : fn[1][0].toUpperCase() + fn[1].slice(1));
   const mid = el('div', 'bmid'); mid.append(el('div', 'bvs', 'vs'));
+  const spark = artImg('fx-clash', 'bclash');
   const heroes = B.sides.filter((o) => o.hero);
   if (heroes.length) { const hp = el('div', 'bheroes'); for (const o of heroes) hp.append(artImg('pt-' + o.hero, 'bhero')); mid.append(hp); }
-  const arena = el('div', 'arena'); arena.append(us.w, mid, them.w);
+  const arena = el('div', 'arena'); arena.append(us.w, mid, them.w, spark);
   const banner = el('div', 'bbanner'); arena.append(banner);
   const line = el('p', 'bline', 'The two sides close.');
   const fell = el('p', 'tiny bfell', '\u00a0');
   const bb = el('div', 'cbtns');
   const skip = btn('big', 'Skip to the end', () => finish());
   bb.append(skip);
-  showCard([el('div', 'kick', `${names.join(' and ')} ${where ? where : 'in battle'}`), el('h2', null, B.kind === 'eyrie' ? 'Storming the eyrie' : B.kind === 'hold' ? 'Breaking the old hold' : `Against ${B.n0} ${B.n0 === 1 ? fn[0] : fn[1]}`), rule(), arena, line, fell, bb], false, 'wide battle');
+  const bk = el('div', 'kick petkick'); bk.append(artImg('ic-battle', 'kicon'), el('span', null, `${names.join(' and ')} ${where ? where : 'in battle'}`));
+  showCard([bk, el('h2', null, T ? `Bout ${B.round} of ${G.TOURNEY.rounds.length}` : B.kind === 'eyrie' ? 'Storming the eyrie' : B.kind === 'hold' ? 'Breaking the old hold' : `Against ${B.n0} ${B.n0 === 1 ? fn[0] : fn[1]}`), rule(), arena, line, fell, bb], false, 'wide battle');
   // the rounds: both sides lose a share each round, more near the end for whoever is losing
   const rounds = 7, ws = (n) => { const a = []; for (let i = 0; i < rounds; i++) a.push(0.4 + R() * (i > rounds - 3 ? 1.6 : 1)); const t = a.reduce((x, y) => x + y, 0); let c = 0; return a.map((v) => (c += v / t)); };
   const wf = ws(), wu = ws();
@@ -2640,9 +2656,9 @@ function showBattle(B) {
     const o = B.sides[i % B.sides.length];
     if (i === 1 && heroes.length) lines.push(HERO_LINE[heroes[0].hero] || '');
     else if (i % 2 === 0) lines.push(`${o.name.replace(/^The /, 'The ')} ${BLOW[o.calling] || BLOW.farmhands}.`);
-    else lines.push(FOE_BLOW[fk] || 'They push back hard.');
+    else lines.push(T ? ['The crowd roars as blunted spears meet.', `${(B.rival || 'The rivals').replace(/^the /i, 'The ')} press hard.`, 'Shields lock along the line.'][i % 3] : FOE_BLOW[fk] || 'They push back hard.');
   }
-  lines.push(B.won ? (B.kind === 'eyrie' ? WIN_LINE.eyrie : WIN_LINE[fk] || 'They break and run!') : 'The line breaks. The band falls back to the keep.');
+  lines.push(T ? (B.won ? (last ? 'The crowd is on its feet. Champions!' : 'The rivals yield the field.') : 'Your band yields the field, to cheers all the same.') : B.won ? (B.kind === 'eyrie' ? WIN_LINE.eyrie : WIN_LINE[fk] || 'They break and run!') : 'The line breaks. The band falls back to the keep.');
   let r = 0, done = false;
   const show = (k) => {
     const f = Math.round(B.n0 + (B.n1 - B.n0) * wf[k]), u = Math.round(ours0 + (ours1 - ours0) * wu[k]), h = hp0 + (hp1 - hp0) * wu[k];
@@ -2658,11 +2674,11 @@ function showBattle(B) {
   const finish = () => {
     if (done) return; done = true; clearInterval(battleRun); battleRun = null;
     show(rounds - 1);
-    banner.textContent = B.won ? 'Victory' : 'Driven back'; banner.className = 'bbanner on ' + (B.won ? 'won' : 'lost');
+    banner.replaceChildren(); if (B.won && (!T || last)) banner.append(artImg('lr-standard', 'bstd')); banner.append(el('span', null, T ? (B.won ? (last ? 'Champions' : 'Bout won') : 'Beaten') : B.won ? 'Victory' : 'Driven back')); banner.className = 'bbanner on ' + (B.won ? 'won' : 'lost');
     const lost = ours0 - ours1;
-    fell.textContent = lost ? `${lost} of your folk fell.` : B.won ? 'None of your folk fell.' : 'Your folk are hurt, but none fell.';
-    Snd.play(B.won ? 'fanfare' : 'lament');
-    skip.remove(); bb.append(btn('big', B.won ? 'Carry on' : 'Back to the Reach', () => { S.battleSeen = B.id; hideCard(); flushToasts(); save(); afterCard(); }));
+    fell.textContent = T ? (B.won ? `${G.TOURNEY.prize[B.round - 1]} crowns for the bout.` : 'Bruises, and nobody badly hurt.') : lost ? `${lost} of your folk fell.` : B.won ? 'None of your folk fell.' : 'Your folk are hurt, but none fell.';
+    Snd.play(B.won ? (T && !last ? 'victory' : 'fanfare') : T ? 'sad' : 'lament');
+    skip.remove(); bb.append(btn('big', T && B.won && !last ? 'Next bout' : B.won ? 'Carry on' : 'Back to the Reach', () => { S.battleSeen = B.id; hideCard(); flushToasts(); save(); afterCard(); }));
     fitText(card);
   };
   us.fill.style.width = `${hp0}%`; them.fill.style.width = '100%';
@@ -2677,9 +2693,57 @@ function afterCard() {
   if (S.arrivals && S.arrivals.length) showHero(S.arrivals[0]);
   else if (S.scenes && S.scenes.length) showScene(S.scenes[0]);
 }
+// The Highsun tourney: choose a band to enter, or watch from the side.
+function showTourney(sc) {
+  const rows = el('div', 'roads petlist');
+  const rivals = G.tourneyRivals(S);
+  for (const b of S.bands) {
+    const o = el('button', 'road petans');
+    const ready = b.train <= 0;
+    o.append(el('b', null, `Enter ${b.name}`), el('small', null, ready ? `${G.callingOf(b).name}, strength ${Math.round(G.bandPower(S, b))}${b.hero ? `, with ${G.HEROES[b.hero].name}` : ''}` : 'Still training'));
+    o.disabled = !ready;
+    o.addEventListener('click', () => { G.enterTourney(S, b); Snd.play('horn'); S.scenes = S.scenes.filter((x) => x !== sc); hideCard(); readLog(); save(); hud(); afterCard(); });
+    rows.append(o);
+  }
+  const sk = el('button', 'road petans'); sk.append(el('b', null, 'Watch from the side'));
+  sk.addEventListener('click', () => { G.skipTourney(S); S.scenes = S.scenes.filter((x) => x !== sc); hideCard(); readLog(); save(); hud(); afterCard(); });
+  rows.append(sk);
+  const P = G.TOURNEY;
+  showCard([el('div', 'kick', 'Highsun, the tourney field'), el('h2', null, 'The Highsun tourney'),
+    el('p', 'hq', `${rivals.join(', ').replace(/, ([^,]*)$/, ' and $1')} have ridden in. Three bouts, each harder than the last, with blunted spears. ${P.prize[0]}, ${P.prize[1]} and ${P.prize[2]} crowns for the bouts won, and glad hearts for champions.`), rule(), rows], false, 'wide petition');
+}
+// What needs the player: the few things worth a look now, each with a way to get there.
+function needsNow() {
+  const out = [];
+  const k = G.keepOf(S);
+  for (const f of S.foes) { if (!G.seenFoe(S, f) || S.bands.some((b) => b.goal && b.goal.id === f.id)) continue; out.push({ text: `${f.n} ${(FOE_NAME[f.kind] || ['foe', 'foes'])[1]} in sight, and no band is going.`, go: () => { const [wx, wy] = [f.x * TILE, f.y * TILE]; [cam.x, cam.y] = [wx, wy]; clampCam(); draw(); openUnit('foe', f.id); } }); break; }
+  for (const b of S.buildings) if (b.fire > 0) { out.push({ text: `The ${G.BUILDINGS[b.kind].levels[b.level].name.toLowerCase()} is on fire.`, go: () => openPop(b.x, b.y) }); break; }
+  if (!G.foodLasts(S).enough) out.push({ text: 'The grain won\u2019t last to Longlight.', go: () => showSpot('field') });
+  const idle = (S.folk || []).filter((p) => !p.band && p.trade === 'idle').length;
+  if (idle >= 3) out.push({ text: `${idle} folk have no work.`, go: () => { FOLKVIEW.show = 'idle'; FOLKVIEW.page = 0; showRoster(); }, keep: true });
+  const worn = S.buildings.find((b) => b.kind !== 'keep' && b.kind !== 'field' && b.work <= 0 && b.cond < 40);
+  if (worn) out.push({ text: `The ${G.BUILDINGS[worn.kind].levels[worn.level].name.toLowerCase()} is wearing out.`, go: () => openPop(worn.x, worn.y) });
+  if (S.crowns > G.chest(S) * 0.9) out.push({ text: 'The chest is nearly full.', go: () => showSpot('counting') });
+  if (S.lord && G.lordDeeds(S).some((d) => !d.locked && !G.lordDeedWhyNot(S, d.id))) out.push({ text: `${G.lordName(S)} has a deed ready.`, go: () => showLord(), keep: true });
+  const lone = S.bands.find((b) => !b.hero && G.HERO_ORDER.some((h) => !G.heroRideWhyNot(S, b, h)));
+  if (lone) out.push({ text: `A hero could ride with ${lone.name}.`, go: () => showGear(lone.id), keep: true });
+  if (S.people >= 20 && G.quartersSettled(S) < G.QUARTER_MAX && G.QUARTER_ORDER.some((q) => !S.buildings.some((b) => b.kind === q) && !G.quarterNeeds(S, q))) out.push({ text: 'A hero could settle a quarter.', go: () => showSpot(G.QUARTER_ORDER.find((q) => !S.buildings.some((b) => b.kind === q) && !G.quarterNeeds(S, q)), true) });
+  if (S.bands.length && !S.buildings.some((b) => G.BUILDINGS[b.kind].train) && G.TRAIN_ORDER.some((t) => G.whyNot(S, t, k.x + 3, k.y + 3) !== `Needs ${G.BUILDINGS[t].needs.people} folk.`)) out.push({ text: 'A training ground would make your bands stronger.', go: () => showSpot('drill') });
+  return out.slice(0, innerHeight < 620 ? 3 : 6);
+}
+function needUi() { const nb = $('needbtn'); if (!nb || !S) return; const n = needsNow().length; nb.querySelector('b').textContent = n; nb.classList.toggle('none', !n); nb.setAttribute('aria-label', n ? `${n} things need you` : 'Nothing needs you'); }
+function showNeeds() {
+  const items = needsNow();
+  const list = el('div', 'tree needs');
+  for (const it of items) { const r = el('div', 'trow'); const t = el('div', 'tt'); t.append(el('span', 'ntext', it.text)); const go = btn('bb sm', 'Show me', () => { if (!it.keep) hideCard(); it.go(); }); r.append(t, go); list.append(r); }
+  if (!items.length) list.append(el('p', 'blurb', 'Nothing needs you just now. The Reach is getting on with it.'));
+  const b = el('div', 'cbtns'); b.append(btn('big', 'Back to the Reach', hideCard));
+  showCard([el('h2', null, 'What needs you'), el('div', 'kick', G.dateText(S)), rule(), list, b], true, 'wide treecard');
+}
 function showScene(sc) {
   const b = el('div', 'cbtns');
   const next = () => { S.scenes.shift(); save(); hideCard(); hud(); };
+  if (sc.kind === 'tourney') { showTourney(sc); return; }
   if (sc.kind === 'petition') {
     const P = G.PETITIONS[sc.id];
     if (!P) { next(); return; }
@@ -3116,7 +3180,7 @@ function showSpot(kind, quarters) {
     if (!best || d < best.d) best = { x, y, d };
   }
   if (!best) { status(G.quarterNeeds(S, kind) || 'There is no room for that inside the Reach yet.'); return; }
-  buildTab = quarters || G.BUILDINGS[kind].quarter ? 'q' : 'b';
+  buildTab = quarters || G.BUILDINGS[kind].quarter ? 'q' : G.BUILDINGS[kind].train ? 't' : 'b';
   openPop(best.x, best.y);
 }
 function showUpgrade() {
@@ -3304,6 +3368,12 @@ function showGear(id) {
   }
   if (!here.length) chips.append(el('span', 'tiny', 'None yet'));
   hr.append(ht, chips); list.append(hr);
+  // how the band fights
+  const sr = el('div', 'trow herorow stancerow'); const st = G.stanceOf(b);
+  const stt = el('div', 'tt'); stt.append(el('b', null, `Fights: ${st.name.toLowerCase()}`), el('small', null, st.text));
+  const seg = el('div', 'seg stseg');
+  for (const k of G.STANCE_ORDER) { const x = el('button', (b.stance || 'steady') === k ? 'on' : null, G.STANCES[k].name); x.addEventListener('click', () => { G.setStance(S, b, k); Snd.play('tap'); save(); showGear(id); }); seg.append(x); }
+  sr.append(stt, seg); list.append(sr);
   const C = G.callingOf(b), R = G.rankOf(b), nextR = G.RANKS[G.RANKS.indexOf(R) + 1];
   const vs = Object.entries(C.vs).map(([k, v]) => `\u00d7${v} against ${{ augers: 'Augers', processed: 'gray wanderers', eyrie: 'eyries', hold: 'old holds' }[k]}`);
   const facts = el('p', 'tiny', `${C.name}${vs.length ? ', ' + vs.join(', ') : ''}${C.forest ? ', stronger in forest' : ''}${C.speed ? `, pace \u00d7${C.speed}` : ''}. ${R.name}: ${b.wins || 0} wins${nextR ? `, ${nextR.name.toLowerCase()} at ${nextR.wins}` : ''}. Strength now ${Math.round(G.bandPower(S, b))}.`);
@@ -3378,6 +3448,7 @@ function frame(now) {
     const n = G.tick(S, dt, G.SPEEDS[speedIx]);
     if (n) {
       dirty = true; hud(); readLog(); pickMusic(); guideTick();
+      if (OPT.slow && speedIx > 0 && S.foes.some((f) => G.seenFoe(S, f) && !f.slowed)) { for (const f of S.foes) if (G.seenFoe(S, f)) f.slowed = 1; setSpeed(0); status('A foe is in sight, so the game is back at 1x.'); }
       if (Math.floor(S.day / 7) !== Math.floor(before / 7)) save();
       if ((popFor || popUnit) && now - lastPop > 400) { lastPop = now; if (!sendArm) renderPop(); }
       if (battlePending() && S.phase === 'play') { save(); showBattle(nextBattle()); }
@@ -3458,4 +3529,4 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   }).catch(() => {});
 }
 // For checks: a way in from tests and the browser console.
-window.__lr = { get S() { return S; }, G, Snd, showMuster, showGear, showFolk, showRoster, showBattle, findPerson, showDeeds, folkSpots, get WALK() { return WALK; }, pickMusic, showTree, guideTick, guideNow, draw, get camGoal() { return camGoal; }, targetBox, hud, openPop, openUnit, begin, setSpeed, setPaused, showYearEnd, showHero, showMenu, showHelp, showRoads, showMaps, showSound, showScene, showCharter, showLord, showLordMaker, closePop, fitToReach, cam, hideCard };
+window.__lr = { get S() { return S; }, G, Snd, showNeeds, showTourney, showMuster, showGear, showFolk, showRoster, showBattle, findPerson, showDeeds, folkSpots, get WALK() { return WALK; }, pickMusic, showTree, guideTick, guideNow, draw, get camGoal() { return camGoal; }, targetBox, hud, openPop, openUnit, begin, setSpeed, setPaused, showYearEnd, showHero, showMenu, showHelp, showRoads, showMaps, showSound, showScene, showCharter, showLord, showLordMaker, closePop, fitToReach, cam, hideCard };
