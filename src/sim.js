@@ -6,7 +6,7 @@
 // the heroes who settle them. Milestone 4: the Wither, Auger raids, the Processed, and bands.
 // Quarter names, bonuses, every hero line, band names and threat numbers are drafts for Eric.
 
-export const VERSION = '0.28.0';
+export const VERSION = '0.29.0';
 export const SAVE_KEY = 'lr-save';
 
 // The Wellon year as the game counts it, from planting to the end of winter. Month names are
@@ -220,7 +220,7 @@ export const BUILDINGS = {
     levels: [
       { name: 'Saltmere dock', cost: { crowns: 90, timber: 60 }, days: 8, jobs: 3, sea: 7, upkeep: 1 },
       { name: 'Quay', cost: { crowns: 150, timber: 80, stone: 30 }, days: 11, jobs: 4, sea: 14, upkeep: 2 },
-      { name: 'Harbour', cost: { crowns: 280, timber: 110, stone: 70 }, days: 15, jobs: 5, sea: 24, upkeep: 3 },
+      { name: 'Harbor', cost: { crowns: 280, timber: 110, stone: 70 }, days: 15, jobs: 5, sea: 24, upkeep: 3 },
     ],
   },
   roofs: {
@@ -460,7 +460,7 @@ const working = (b) => (b.fire > 0 || b.flood > 0 ? null : ready(b) ? lvl(b) : b
 
 export function beds(S) { let n = 0; for (const b of S.buildings) { const l = working(b); if (l && l.beds) n += l.beds; } return n; }
 export function store(S) { let n = 0; for (const b of S.buildings) { const l = working(b); if (l && l.store) n += l.store; } return n; }
-export function chest(S) { let n = KEEP_CHEST; for (const b of S.buildings) { const l = working(b); if (l && l.chest) n += l.chest; } return n; }
+export function chest(S) { let n = KEEP_CHEST; for (const b of S.buildings) { const l = working(b); if (l && l.chest) n += Math.round(l.chest * kinOf(S, b)); } return n; }
 // Worn buildings work at half; in disrepair, not at all.
 // The best working level of a quarter's bonus (each quarter is unique), lessened when it is worn.
 export function bonus(S, key) {
@@ -478,8 +478,47 @@ export function quarterNeeds(S, kind) {
   if (S.people < n.people) return `Needs ${n.people} folk in the Reach.`;
   return '';
 }
+// Neighbors (Eric's idea of 28 Dec; the pairs and amounts are drafts). A building works better beside the
+// right neighbor: a field beside a granary loses less grain to the walk, a market beside cottages has customers.
+// [neighbor kind, bonus for each one touching it, most that count]. Touching means sharing an edge or a corner.
+export const KIN = {
+  field: [['granary', 0.1, 1], ['pasture', 0.05, 1]],
+  pasture: [['field', 0.05, 2]],
+  market: [['cottage', 0.05, 4]],
+  woodcut: [['lodge', 0.1, 1]],
+  quarry: [['forge', 0.1, 1]],
+  mine: [['forge', 0.1, 1]],
+  fishery: [['dock', 0.1, 1]],
+  counting: [['market', 0.1, 1]],
+};
+export const KIN_WHAT = { field: 'grain', pasture: 'milk and wool', market: 'trade', woodcut: 'timber', quarry: 'stone', mine: 'ore', fishery: 'fish', counting: 'room in the chest' };
+function neighborsAt(S, kind, x, y, self) {
+  const n = sizeOf(kind), seen = new Set(), out = [];
+  for (let yy = y - 1; yy <= y + n; yy++) for (let xx = x - 1; xx <= x + n; xx++) {
+    if (xx >= x && xx < x + n && yy >= y && yy < y + n) continue;
+    const o = buildingAt(S, xx, yy); if (o && o !== self && !seen.has(o.id)) { seen.add(o.id); out.push(o); }
+  }
+  return out;
+}
+// The bonus a building of this kind would have at (x, y): its total and each neighbor kind's share.
+export function kinAt(S, kind, x, y, self = null) {
+  const rules = KIN[kind]; if (!rules) return { v: 0, parts: [] };
+  const near = neighborsAt(S, kind, x, y, self).filter((o) => o.work <= 0);
+  const parts = [];
+  for (const [k, per, most] of rules) { const n = Math.min(most, near.filter((o) => o.kind === k).length); if (n) parts.push({ kind: k, n, v: per * n }); }
+  return { v: parts.reduce((t, p) => t + p.v, 0), parts };
+}
+// Worked out once a day for each building: neighbors only change when something is built or pulled down.
+const kinCache = { S: null, day: -1, n: -1, m: new Map() };
+export function kinOf(S, b) {
+  if (!KIN[b.kind]) return 1;
+  if (kinCache.S !== S || kinCache.day !== S.day || kinCache.n !== S.buildings.length) { kinCache.S = S; kinCache.day = S.day; kinCache.n = S.buildings.length; kinCache.m.clear(); }
+  let v = kinCache.m.get(b.id);
+  if (v == null) { v = 1 + kinAt(S, b.kind, b.x, b.y, b).v; kinCache.m.set(b.id, v); }
+  return v;
+}
 export const fitness = (b) => (b.cond >= 50 ? 1 : b.cond > 0 ? 0.5 : 0);
-export function trade(S) { let t = 0, m = 0; for (const b of S.buildings) { const l = working(b); if (l && l.trade) { t = Math.max(t, l.trade * fitness(b)); m = Math.max(m, l.mood * fitness(b)); } } return { trade: t, mood: m }; }
+export function trade(S) { let t = 0, m = 0; for (const b of S.buildings) { const l = working(b); if (l && l.trade) { t = Math.max(t, l.trade * fitness(b) * kinOf(S, b)); m = Math.max(m, l.mood * fitness(b)); } } return { trade: t, mood: m }; }
 export function upkeepDue(S) { let n = 0; for (const b of S.buildings) { const l = working(b); if (l && l.upkeep) n += l.upkeep; } return Math.round(n * (2 - lordGift(S, 'tithe'))); }
 export function jobs(S) { let n = 0; for (const b of S.buildings) { const l = working(b); if (l && l.jobs) n += l.jobs; } return n; }
 // Everyone works the buildings evenly when there are more jobs than folk.
@@ -612,7 +651,7 @@ export function feast(S) {
   S.crowns -= c.crowns; S.grain -= c.grain; S.totals.spent += c.crowns; S.totals.feasts++; S.life.feasts++;
   S.feastSeason = seasonIndex(S); S.feastWeeks = FEAST.weeks;
   S.mood = Math.min(100, S.mood + FEAST.mood);
-  note(S, 'A feast at the keep. The whole Reach is merry for a month.', 'good', 'feast');
+  note(S, `A feast at the keep cost ${c.crowns} crowns and ${c.grain} grain. The whole Reach is merry for a month (+${FEAST.mood} content).`, 'good', 'feast');
   return true;
 }
 function clampGrain(S) {
@@ -680,18 +719,18 @@ export function foodLasts(S, people = S.people) {
 // Milk and mutton from the pastures, before the winter cut.
 export function milkWeekly(S, st) {
   let f = 0;
-  for (const b of S.buildings) if (b.kind === 'pasture' && !withered(S, b.x, b.y)) { const l = working(b); if (l) f += l.milk * st * fitness(b) * tools(S); }
+  for (const b of S.buildings) if (b.kind === 'pasture' && !withered(S, b.x, b.y)) { const l = working(b); if (l) f += l.milk * st * fitness(b) * tools(S) * kinOf(S, b); }
   return f * tradeBoost(S, 'farm');
 }
 export const WOOL_PRICE = { plain: 1, market: 2 };
 export function woolWeekly(S, st) {
   let w = 0;
-  for (const b of S.buildings) if (b.kind === 'pasture' && !withered(S, b.x, b.y)) { const l = working(b); if (l) w += l.wool * st * fitness(b); }
+  for (const b of S.buildings) if (b.kind === 'pasture' && !withered(S, b.x, b.y)) { const l = working(b); if (l) w += l.wool * st * fitness(b) * kinOf(S, b); }
   return w * (S.buildings.some((b) => b.kind === 'market' && working(b)) ? WOOL_PRICE.market : WOOL_PRICE.plain);
 }
 export function fishWeekly(S, st) {
   let f = 0;
-  for (const b of S.buildings) if (b.kind === 'fishery' && !withered(S, b.x, b.y)) { const l = working(b); if (l) f += l.fish * st * fitness(b) * tools(S); }
+  for (const b of S.buildings) if (b.kind === 'fishery' && !withered(S, b.x, b.y)) { const l = working(b); if (l) f += l.fish * st * fitness(b) * tools(S) * kinOf(S, b); }
   return f * tradeBoost(S, 'sea') * (mapOf(S).coast ? 1.5 : 1);
 }
 // Grain each person eats in a week; more in the cold months.
@@ -706,13 +745,13 @@ function restday(S) {
   const share = HARVEST_MONTHS.includes(m) ? 1 : EARLY_MONTHS.includes(m) ? EARLY_SHARE : 0;
   if (share) {
     let g = 0;
-    for (const b of S.buildings) if (b.kind === 'field' && !withered(S, b.x, b.y)) { const l = working(b); if (l) g += l.grain * st * share * fitness(b) * tools(S) * (b.silt === S.year ? 1 + FLOOD.silt : 1); }
+    for (const b of S.buildings) if (b.kind === 'field' && !withered(S, b.x, b.y)) { const l = working(b); if (l) g += l.grain * st * share * fitness(b) * tools(S) * kinOf(S, b) * (b.silt === S.year ? 1 + FLOOD.silt : 1); }
     g = Math.round(g * tradeBoost(S, 'farm') * lordGift(S, 'land') * (1 + relicBonus(S, 'farm') + (S.seedYear === S.year ? PEDLAR.seed.v : 0)));
     if (g > 0) { S.grain += g; S.totals.harvest += g; if (share === 1) note(S, `Harvest: ${g} grain gathered.`, 'good', 'harvest'); }
   }
   // Timber.
   let w = 0;
-  for (const b of S.buildings) if (b.kind === 'woodcut' && liveForest(S, b.x, b.y)) { const l = working(b); if (l) w += l.timber * st * (winter ? 0.5 : 1) * fitness(b) * tools(S); }
+  for (const b of S.buildings) if (b.kind === 'woodcut' && liveForest(S, b.x, b.y)) { const l = working(b); if (l) w += l.timber * st * (winter ? 0.5 : 1) * fitness(b) * tools(S) * kinOf(S, b); }
   w = Math.round(w * (1 + bonus(S, 'woods')) * tradeBoost(S, 'wood') * lordGift(S, 'land'));
   S.timber += w; S.totals.timber += w;
   // Game from the woodsmen's hunters, less in winter.
@@ -728,12 +767,12 @@ function restday(S) {
   if (wool > 0) { S.crowns += wool; S.totals.wool = (S.totals.wool || 0) + wool; }
   // Stone.
   let sn = 0;
-  for (const b of S.buildings) if (b.kind === 'quarry') { const l = working(b); if (l) sn += l.stone * st * (winter ? 0.5 : 1) * fitness(b) * tools(S); }
+  for (const b of S.buildings) if (b.kind === 'quarry') { const l = working(b); if (l) sn += l.stone * st * (winter ? 0.5 : 1) * fitness(b) * tools(S) * kinOf(S, b); }
   sn = Math.round(sn * tradeBoost(S, 'stone') * (1 + relicBonus(S, 'stone')));
   S.stone += sn; S.totals.stone += sn;
   // Ore from the mines.
   let ore = 0;
-  for (const b of S.buildings) if (b.kind === 'mine') { const l = working(b); if (l) ore += l.ore * st * (winter ? 0.6 : 1) * fitness(b) * tools(S); }
+  for (const b of S.buildings) if (b.kind === 'mine') { const l = working(b); if (l) ore += l.ore * st * (winter ? 0.6 : 1) * fitness(b) * tools(S) * kinOf(S, b); }
   ore = Math.round(ore * tradeBoost(S, 'mine') * (mapOf(S).ore || 1));
   S.ore = (S.ore || 0) + ore; S.totals.ore = (S.totals.ore || 0) + ore;
   // Taxes, more with a market, into a chest that holds only so much.
@@ -1698,10 +1737,10 @@ function unitsDaily(S) {
       if (tgt && tgt.kind !== 'keep') tgt.cond = Math.max(0, tgt.cond - 35);
       const take = Math.min(Math.round(S.grain), f.n * 6);
       S.grain -= take; S.totals.wolves = (S.totals.wolves || 0) + 1; S.mood = Math.max(0, S.mood - 3);
-      note(S, `Wolves got into the ${tgt ? BUILDINGS[tgt.kind].levels[tgt.level].name.toLowerCase() : 'flocks'} and killed sheep worth ${take} grain.`, 'bad', 'raid');
+      note(S, `Wolves got into the ${tgt ? BUILDINGS[tgt.kind].levels[tgt.level].name.toLowerCase() : 'flocks'} and killed sheep worth ${take} grain (\u2212${take} grain, \u22123 content).`, 'bad', 'raid');
     } else {
       S.mood = Math.max(0, S.mood - 6);
-      note(S, 'The gray wanderers drifted through the Reach and out again. Folk are shaken.', 'bad', 'sad');
+      note(S, 'The gray wanderers drifted through the Reach and out again. Folk are shaken (\u22126 content).', 'bad', 'sad');
     }
   }
 }
@@ -1789,7 +1828,7 @@ export function lordDeed(S, id) {
   if (lordDeedWhyNot(S, id)) return false;
   const L = S.lord, d = lordClass(S).deeds.find((o) => o.id === id), who = lordName(S);
   if (id === 'marketday') { const n = S.people * 3; S.crowns += n; note(S, `${who} called a market day. ${n} crowns came in.`, 'good', 'coin'); }
-  else if (id === 'goodwill') { S.mood = Math.min(100, S.mood + 12); note(S, `${who} opened the hall to the folk. Spirits are higher.`, 'good', 'feast'); }
+  else if (id === 'goodwill') { S.mood = Math.min(100, S.mood + 12); note(S, `${who} opened the hall to the folk. Spirits are higher (+12 content).`, 'good', 'feast'); }
   else if (id === 'audit') { for (const b of S.buildings) if (b.kind !== 'keep' && b.work <= 0) b.cond = Math.min(100, b.cond + (100 - b.cond) / 2); note(S, `${who} went through the ledgers. Worn buildings are mended halfway.`, 'good', 'built'); }
   else if (id === 'rally') { for (const b of S.bands) b.hp = 100; note(S, `${who} rallied the bands. Every band is whole again.`, 'good', 'muster'); }
   else if (id === 'drill') { for (const b of S.bands) if (b.train > 0) b.train = 0; note(S, `${who} drilled the new bands hard. They are ready.`, 'good', 'muster'); }
@@ -1903,7 +1942,8 @@ function checkTasks(S) {
     if (R.fair) S.fairWeeks = (S.fairWeeks || 0) + R.fair;
     if (R.heal) for (const b of S.bands) b.hp = 100;
     S.life.tasks = (S.life.tasks || 0) + 1;
-    note(S, `${HEROES[h].name}: \u201c${T.done}\u201d`, 'hero', 'title', `${h}-task`);
+    const won = Object.entries(R).filter(([k, v]) => typeof v === 'number' && ['crowns', 'ore', 'grain'].includes(k));
+    note(S, `${HEROES[h].name}: \u201c${T.done}\u201d${won.length ? ` (${effectsText(won)})` : ''}`, 'hero', 'title', `${h}-task`);
     S.log[S.log.length - 1].hero = h;
   }
 }
@@ -1975,7 +2015,7 @@ export function pedlarBuy(S, k) {
   if (k === 'seed') S.seedYear = S.year;
   if (k === 'tonic') { for (const b of S.bands) b.hp = 100; S.mood = Math.min(100, S.mood + 5); }
   S.totals.pedlar = (S.totals.pedlar || 0) + 1;
-  note(S, `Bought from the peddler: ${P.name.toLowerCase()}.`, 'good', 'coin');
+  note(S, `Bought from the peddler: ${P.name.toLowerCase()}${P.get ? ` (${effectsText(Object.entries(P.get))})` : ''}.`, 'good', 'coin');
   return true;
 }
 function pedlarWatch(S) {
@@ -2057,9 +2097,24 @@ export function petitionWhyNot(S, id, i) {
   if (S.crowns < (c.crowns || 0) || S.timber < (c.timber || 0) || (S.stone || 0) < (c.stone || 0) || S.grain < (c.grain || 0)) return 'Not enough in the stores.';
   return '';
 }
+// What an answer costs and brings, in numbers (Eric 28 Dec: every choice shows its costs and gains).
+// Each entry is [what, amount]; what is a resource (crowns, timber, stone, grain, ore, mood, people) or a word.
+export function answerEffects(a, S = null) {
+  const out = [], c = a.cost || {};
+  for (const k of ['crowns', 'timber', 'stone', 'grain']) if (c[k]) out.push([k, -c[k]]);
+  for (const k of ['crowns', 'timber', 'stone', 'grain', 'ore', 'people']) if (a[k]) out.push([k, a[k]]);
+  if (a.mood) out.push(['mood', a.mood]);
+  if (a.heal) out.push(['Every band healed', 0]);
+  if (a.mend) out.push([`The most worn ${BUILDINGS[a.mend].name.toLowerCase()} mended`, 0]);
+  out.push(['lordxp', 4 + (a.xp || 0)]);
+  return out;
+}
+const RES_WORD = { crowns: 'crowns', timber: 'timber', stone: 'stone', grain: 'grain', ore: 'ore', mood: 'content', people: 'folk', lordxp: 'experience for your lord' };
+export const effectsText = (list) => list.map(([k, n]) => (RES_WORD[k] ? `${n > 0 ? '+' : '\u2212'}${Math.abs(n)} ${RES_WORD[k]}` : k)).join(', ');
 export function petitionAnswer(S, id, i) {
   if (petitionWhyNot(S, id, i)) return false;
   const a = PETITIONS[id].answers[i], c = a.cost || {};
+  const before = { grain: S.grain, people: S.people };
   S.crowns -= c.crowns || 0; S.timber -= c.timber || 0; S.stone = (S.stone || 0) - (c.stone || 0); S.grain -= c.grain || 0;
   if (a.crowns) S.crowns += a.crowns;
   if (a.grain) S.grain = Math.min(store(S) || S.grain + a.grain, S.grain + a.grain);
@@ -2069,7 +2124,9 @@ export function petitionAnswer(S, id, i) {
   if (a.people && beds(S) > S.people) { S.people += a.people; S.totals.arrived += a.people; }
   if (a.heal) for (const b of S.bands) b.hp = 100;
   if (a.mend) { const b = S.buildings.filter((o) => o.kind === a.mend && o.work <= 0).sort((x, y) => x.cond - y.cond)[0]; if (b) { b.cond = 100; b.burnt = false; } }
-  note(S, a.said, a.mood < 0 ? 'info' : 'good', a.mood < 0 ? 'sad' : 'coin');
+  // the note gives what actually changed (a full granary takes less grain than was offered)
+  const got = answerEffects(a).map(([k, n]) => (k === 'grain' && n > 0 ? [k, S.grain - before.grain + (c.grain || 0)] : k === 'people' ? [k, S.people - before.people] : [k, n])).filter(([k, n]) => !RES_WORD[k] || n !== 0);
+  note(S, `${a.said} (${effectsText(got)})`, a.mood < 0 ? 'info' : 'good', a.mood < 0 ? 'sad' : 'coin');
   S.totals.petitions = (S.totals.petitions || 0) + 1;
   lordXp(S, 4 + (a.xp || 0));
   return true;
@@ -2093,6 +2150,14 @@ export function tourneyRivals(S) {
   for (let i = 0; i < 3; i++) out.push(pool.splice(Math.floor(r() * pool.length), 1)[0]);
   return out;
 }
+// The chance a band wins each bout, and of winning all three: each bout's roll is the band's strength
+// times 0.85 to 1.15 against the rival's, so near-equal strengths are a close call.
+export function tourneyOdds(S, b) {
+  const bp = bandPower(S, b), each = TOURNEY.rounds.map((_, i) => Math.max(0, Math.min(1, (1.15 - tourneyPower(S, i) / Math.max(0.01, bp)) / 0.3)));
+  let all = 1, crowns = 0, reach = 1; for (let i = 0; i < each.length; i++) { reach *= each[i]; crowns += reach * TOURNEY.prize[i]; } all = reach;
+  return { power: bp, each, all, crowns: Math.round(crowns) };
+}
+export const oddsWord = (p) => (p >= 0.95 ? 'sure' : p >= 0.65 ? 'likely' : p >= 0.35 ? 'a close call' : p > 0.05 ? 'unlikely' : 'no chance');
 // Enter one band: every bout is fought now and written down for the battle scenes. Returns bouts won.
 export function enterTourney(S, b) {
   if (!b || b.train > 0 || S.tourneyDone === S.year) return -1;
@@ -2111,7 +2176,7 @@ export function enterTourney(S, b) {
     won++; crowns += TOURNEY.prize[i];
   }
   if (crowns) { S.crowns += crowns; clampCrowns(S); }
-  if (won === TOURNEY.rounds.length) { S.mood = Math.min(100, S.mood + TOURNEY.mood); b.wins = (b.wins || 0) + 1; lordXp(S, 20); note(S, `${b.name} are champions of the Highsun tourney, and bring home ${crowns} crowns.`, 'good', 'won'); }
+  if (won === TOURNEY.rounds.length) { S.mood = Math.min(100, S.mood + TOURNEY.mood); b.wins = (b.wins || 0) + 1; lordXp(S, 20); note(S, `${b.name} are champions of the Highsun tourney, and bring home ${crowns} crowns (+${TOURNEY.mood} content).`, 'good', 'won'); }
   else if (won) note(S, `${b.name} won ${won} ${won === 1 ? 'bout' : 'bouts'} at the tourney, and ${crowns} crowns.`, 'good', 'coin');
   else note(S, `${b.name} were beaten in the first bout of the tourney. There is always next Highsun.`, 'info');
   S.scenes = (S.scenes || []).filter((x) => x.kind !== 'tourney');

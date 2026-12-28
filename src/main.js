@@ -1753,6 +1753,22 @@ function header(title, lv) {
   if (lv) h.append(el('span', 'lv', lv));
   return h;
 }
+// Costs and gains as a row of signed amounts with their icons: red for what goes, green for what comes.
+const DELTA_ICO = { timber: 'timber', stone: 'stone', grain: 'grain', mood: 'mood', people: 'people' };
+function deltaLine(list) {
+  const d = el('span', 'cost delta');
+  if (!list.length) { d.append(el('span', 'even', 'Nothing gained or lost')); return d; }
+  for (const [k, n] of list) {
+    const sp = el('span', n < 0 ? 'minus' : n > 0 ? 'plus' : 'word');
+    if (k === 'crowns') { const im = document.createElement('img'); im.src = 'art/ic-crown.webp'; im.alt = ''; sp.append(im, ` ${n > 0 ? '+' : '\u2212'}${Math.abs(n)}`); }
+    else if (k === 'ore') sp.append(oreIcon(), ` ${n > 0 ? '+' : '\u2212'}${Math.abs(n)}`);
+    else if (DELTA_ICO[k]) sp.append(el('i', 'ico ' + DELTA_ICO[k]), ` ${n > 0 ? '+' : '\u2212'}${Math.abs(n)}`);
+    else sp.append(k);
+    sp.title = G.effectsText([[k, n]]);
+    d.append(sp);
+  }
+  return d;
+}
 function costLine(cost, short) {
   const d = el('span', 'cost');
   const c = el('span', short && S.crowns < cost.crowns ? 'short' : null);
@@ -1771,7 +1787,7 @@ function oreIcon() {
 function stat(label, value) { const s = el('div', 'stat'); s.append(el('span', null, label), el('b', null, value)); return s; }
 
 // One-line labels shrink a little to fit their box rather than wrap or cut, whatever the phone's fonts.
-const FIT = '.seg button, .opt .on, .stat b, .trow .tt b, .pair .big, .acts > button, #card .road b, .ph h3, .tchip span, .bb.sm';
+const FIT = '#card.tourney .tbout b, .seg button, .opt .on, .stat b, .trow .tt b, .pair .big, .acts > button, #card .road b, .ph h3, .tchip span, .bb.sm';
 function fitText(root) {
   for (const e of root.querySelectorAll(FIT)) {
     e.style.fontSize = '';
@@ -1779,7 +1795,21 @@ function fitText(root) {
     let f = parseFloat(cs.fontSize); const min = f * 0.72;
     while (f > min && e.scrollWidth > e.clientWidth) { f -= 0.5; e.style.fontSize = f + 'px'; }
   }
+  // a cost line inside a button gets smaller until it sits inside the button
+  for (const e of root.querySelectorAll('button .cost')) {
+    e.style.fontSize = ''; const bt = e.closest('button'); if (!bt) continue;
+    let f = parseFloat(getComputedStyle(e).fontSize); const min = f * 0.7, room = () => bt.clientWidth - 12;
+    while (f > min && e.getBoundingClientRect().width > room()) { f -= 0.5; e.style.fontSize = f + 'px'; e.style.gap = Math.max(4, f * 0.55) + 'px'; }
+  }
+  // text that wraps inside a box of fixed height gets smaller until all of it shows
+  for (const e of root.querySelectorAll(FITH)) {
+    e.style.fontSize = '';
+    const cs = getComputedStyle(e); if (cs.display === 'none') continue;
+    let f = parseFloat(cs.fontSize); const min = f * 0.7;
+    while (f > min && (e.scrollHeight > e.clientHeight + 0.5 || e.scrollWidth > e.clientWidth + 0.5)) { f -= 0.5; e.style.fontSize = f + 'px'; }
+  }
 }
+const FITH = '.hstrip .ht span, .hstrip .ht q, .stat span, #pop .why, #pop .blurb, .kinline';
 function showPop(cls, nodes) {
   if (pop.className !== cls) popPin = null;
   pop.className = cls;
@@ -1944,6 +1974,8 @@ function buildPop(x, y) {
       note = nc > 0 ? `Needs ${Math.ceil(nc)} more crowns.` : nt > 0 ? `Needs ${Math.ceil(nt)} more timber.` : `Needs ${Math.ceil((L.cost.stone || 0) - S.stone)} more stone.`;
     }
     if (!note) note = shortWhat(kind, L);
+    const kin = !why && G.KIN[kind] ? G.kinAt(S, kind, x, y) : null;
+    if (kin && kin.v > 0) { o.append(el('span', 'kinb', `+${Math.round(kin.v * 100)}`)); o.title = `${def.name}: +${Math.round(kin.v * 100)} in 100 ${G.KIN_WHAT[kind]} from its neighbors here`; }
     const w = el('span', 'why', note);
     if (!why && afford) w.style.color = '#4a3a26';
     o.append(w);
@@ -1952,7 +1984,8 @@ function buildPop(x, y) {
       const nb = G.build(S, kind, x, y);
       if (!nb) return;
       Snd.play('build');
-      toast(def.quarter ? `Work begins on the ${def.name.toLowerCase()}. ${G.HEROES[def.hero].name} comes when it is done.` : `Work begins on a ${def.name.toLowerCase()}.`, 'info');
+      const kv = G.KIN[kind] ? G.kinAt(S, kind, x, y, nb).v : 0;
+      toast(def.quarter ? `Work begins on the ${def.name.toLowerCase()}. ${G.HEROES[def.hero].name} comes when it is done.` : `Work begins on a ${def.name.toLowerCase()}.${kv > 0 ? ` Its neighbors add ${Math.round(kv * 100)} in 100 ${G.KIN_WHAT[kind]}.` : ''}`, 'info');
       save(); dirty = true; hud(); renderPop(); guideTick();
       if (kind === 'wall' || kind === 'stakes') { buildArm = kind; closePop(); status(`Tap more ground to keep building ${kind === 'wall' ? 'the palisade' : 'stakes'}. Tap anything else to stop.`); }
     });
@@ -1963,6 +1996,16 @@ function buildPop(x, y) {
   showPop('build', [header('Build here', G.TERRAIN[G.tileAt(S, x, y)].name), body]);
 }
 
+// What a building's neighbors add, or which neighbor would help (drafts).
+const kinName = (k, n) => { const nm = (TILE_NAME[k] || G.BUILDINGS[k].name).toLowerCase(); return n > 1 ? `${n} ${nm.endsWith('s') ? nm : nm.replace(/y$/, 'ie') + 's'}` : `the ${nm.replace(/s$/, '')}`; };
+function kinLine(b) {
+  const rules = G.KIN[b.kind]; if (!rules) return null;
+  const k = G.kinAt(S, b.kind, b.x, b.y, b), what = G.KIN_WHAT[b.kind];
+  const d = el('div', 'kinline');
+  if (k.v > 0) d.append(el('b', null, `+${Math.round(k.v * 100)} in 100 ${what}`), el('span', null, ` from ${k.parts.map((p) => kinName(p.kind, p.n)).join(' and ')} beside it`));
+  else { const [nk, per] = rules[0]; d.classList.add('hint'); d.append(el('span', null, `A ${(TILE_NAME[nk] || G.BUILDINGS[nk].name).toLowerCase().replace(/s$/, '')} beside it adds `), el('b', null, `${Math.round(per * 100)} in 100 ${what}`)); }
+  return d;
+}
 function buildingPop(b) {
   const def = G.BUILDINGS[b.kind], L = def.levels[b.level], next = def.levels[b.level + 1];
   const busy = b.work > 0;
@@ -2000,8 +2043,9 @@ function buildingPop(b) {
     stats.append(stat(next ? `As a ${next.name.toLowerCase()}` : 'Fully upgraded', next ? `Up ${Math.round(next.trade * 100)} in 100` : `Up ${Math.round(L.trade * 100)} in 100`), stat('Upkeep', live && live.upkeep ? `${live.upkeep} a week` : 'None'));
   }
   else if (def.quarter) {
-    const nowTxt = (l) => b.kind === 'forge' ? `+${Math.round(l.tools * 100)} in 100` : b.kind === 'dock' ? `${l.sea} a week` : b.kind === 'roofs' ? `+${l.watch} tiles` : `Gladder by ${l.song}`;
-    const what = b.kind === 'forge' ? 'Tools' : b.kind === 'dock' ? 'Trade' : b.kind === 'roofs' ? 'Reach' : 'Song';
+    const nowTxt = (l) => b.kind === 'forge' ? `+${Math.round(l.tools * 100)} in 100` : b.kind === 'dock' ? `${l.sea} a week` : b.kind === 'roofs' ? `+${l.watch} tiles`
+      : b.kind === 'lodge' ? `+${Math.round(l.woods * 100)} in 100` : b.kind === 'keepers' ? `+${l.heal} a day` : `Gladder by ${l.song}`;
+    const what = b.kind === 'forge' ? 'Tools' : b.kind === 'dock' ? 'Trade' : b.kind === 'roofs' ? 'Reach' : b.kind === 'lodge' ? 'Timber' : b.kind === 'keepers' ? 'Bands heal' : 'Song';
     stats.append(stat(what, live ? nowTxt(live) : 'Not yet'), stat(next ? `As ${next.name.toLowerCase()}` : 'Fully upgraded', next ? nowTxt(next) : nowTxt(L)));
     stats.append(stat('Workers', crew || 'None yet'), stat('Upkeep', live && live.upkeep ? `${live.upkeep} a week` : 'None'));
   }
@@ -2010,13 +2054,14 @@ function buildingPop(b) {
     const h = def.hero, H = G.HEROES[h];
     const strip = el('div', 'hstrip');
     const tx = el('div', 'ht');
-    tx.append(el('b', null, H.name), el('span', null, S.heroes[h] ? H.role : `Comes when the ${def.name.toLowerCase()} is built`));
+    tx.append(el('b', null, H.name), el('span', null, S.heroes[h] ? H.role : b.work > 0 ? 'Comes once it is built' : 'On the road to the Reach'));
     const q = el('q', null, S.heroes[h] ? (b.level > 0 && !busy ? H.up[b.level - 1] : H.arrive) : def.blurb);
     tx.append(q);
     strip.append(heroImg(h), tx);
     body.append(strip);
   }
   body.append(stats);
+  { const kl = kinLine(b); if (kl) body.append(kl); }
   if (b.fire > 0) body.append(el('p', 'blurb warnb', `On fire! Without a bucket line it burns out in ${b.fire} day${b.fire > 1 ? 's' : ''}.`));
   else if (b.burnt) body.append(el('p', 'blurb warnb', `Burnt out (${Math.round(b.cond)} in 100). It works again as it mends.`));
   else if (b.flood > 0) body.append(el('p', 'blurb', `Under floodwater for ${b.flood} more day${b.flood > 1 ? 's' : ''}. The silt will feed it this year.`));
@@ -2135,7 +2180,8 @@ function bandRows(T) {
   for (const b of S.bands) {
     const r = el('div', 'brow');
     const dot = el('i', 'bdot'); dot.style.background = BAND_DOT(b);
-    const nm = el('div', 'bn'); nm.append(el('b', null, b.name.replace(/^The /, '')), el('small', null, `${G.callingOf(b).name} \u00b7 ${b.men} men`));
+    const nm = el('div', 'bn'); nm.append(el('b', null, b.name.replace(/^The /, '')), el('small', null, `${G.callingOf(b).name} \u00b7 ${b.men} men \u00b7 ${G.stanceOf(b).name.toLowerCase()}${b.hero ? ` \u00b7 ${G.HEROES[b.hero].name}` : ''}`));
+    r.title = `${b.name}: ${G.gearOf(b, 'arms').name}, ${G.gearOf(b, 'armour').name.toLowerCase()}, ${G.gearOf(b, 'kit').name.toLowerCase()}; ${G.rankOf(b).name.toLowerCase()}, health ${Math.round(b.hp)}`;
     const pw = Math.round(G.bandPower(S, b, T.vs));
     const days = Math.max(1, Math.ceil(Math.hypot(T.x - b.x, T.y - b.y) / (G.BAND.speed * G.bandSpeed(b))));
     const st = b.train > 0 ? `Training ${b.train}d` : going(b) ? `On the way, ${days}d` : `${bandOrders(b)}, ${days}d`;
@@ -2701,12 +2747,12 @@ function showMenu() {
 function showHelp() {
   const L = el('div', 'helpl');
   const item = (h, t) => { const d = el('div'); d.append(el('b', null, h), el('span', null, t)); L.append(d); };
-  item('Build', 'Tap open grass inside the dashed line. Woodcutters need forest beside them, quarries rock. Wells guard against summer fires, and pastures give milk and wool.');
+  item('Build', 'Tap open grass inside the dashed line. Woodcutters need forest beside them, quarries rock. A green number marks a good neighbor.');
   item('Grain', 'Early crops come in late spring, the full harvest each Restday of Reaping and Ashfall. What the granaries cannot hold rots.');
   item('Settlers', 'They come when there are beds, grain to last to next Longlight, and goodwill. Nobody travels in deep winter.');
   item('Quarters', `With 20 folk, choose Quarters in the build menu. Six heroes want to settle, but the Reach has room for ${G.QUARTER_MAX}.`);
   item('Bands', 'Muster at the keep, then tap a foe to send them. A hero can ride with a band, and training grounds on the Training tab make bands stronger.');
-  item('Folk', 'Tap anyone walking to give them work or practice; Everyone lists who is skilled at what. Busy ways wear from dirt to stone to cobbles, each faster to walk.');
+  item('Folk', 'Tap anyone walking to give them work or practice; Everyone lists who is skilled at what. Busy ways wear into faster roads.');
   item('Your lord', 'The round button at the top left. Your lord grows with the Reach and has deeds to do.');
   item('Looking', 'Drag to look around; pinch or use the wheel to zoom. The grid button switches to a flat view.');
   showCard([el('h2', null, 'How the Reach works'), rule(), L, el('div', 'cbtns', null)], true, 'wide');
@@ -2868,23 +2914,55 @@ function afterCard() {
   else if (S.scenes && S.scenes.length) showScene(S.scenes[0]);
 }
 // The Highsun tourney: choose a band to enter, or watch from the side.
+// The tourney (Eric 28 Dec): look each band over before choosing. Tap a band to see what it brings and how
+// it measures up to each rival; Enter sends the band you picked.
+let tourneyPick = null, tourneyPage = 0;
 function showTourney(sc) {
-  const rows = el('div', 'roads petlist');
-  const rivals = G.tourneyRivals(S);
-  for (const b of S.bands) {
-    const o = el('button', 'road petans');
-    const ready = b.train <= 0;
-    o.append(el('b', null, `Enter ${b.name}`), el('small', null, ready ? `${G.callingOf(b).name}, strength ${Math.round(G.bandPower(S, b))}${b.hero ? `, with ${G.HEROES[b.hero].name}` : ''}` : 'Still training'));
-    o.disabled = !ready;
-    o.addEventListener('click', () => { G.enterTourney(S, b); Snd.play('horn'); S.scenes = S.scenes.filter((x) => x !== sc); hideCard(); readLog(); save(); hud(); afterCard(); });
-    rows.append(o);
+  const rivals = G.tourneyRivals(S), P = G.TOURNEY;
+  const ready = S.bands.filter((b) => b.train <= 0);
+  if (!ready.some((b) => b.id === tourneyPick)) tourneyPick = ready.length ? ready.slice().sort((x, y) => G.bandPower(S, y) - G.bandPower(S, x))[0].id : null;
+  const close = () => { S.scenes = S.scenes.filter((x) => x !== sc); hideCard(); readLog(); save(); hud(); afterCard(); };
+  // the three rivals, each harder than the last
+  const bouts = el('div', 'tbouts');
+  const narrow = innerWidth < 560;
+  rivals.forEach((nm, i) => { const d = el('div', 'tbout');
+    if (narrow) d.append(el('small', null, `Bout ${i + 1}`), el('b', null, nm.replace(/^The /, '')), el('span', null, `${Math.round(G.tourneyPower(S, i))}, ${P.prize[i]} crowns`));
+    else d.append(el('small', null, `Bout ${i + 1}, ${P.prize[i]} crowns`), el('b', null, nm), el('span', null, `Strength ${Math.round(G.tourneyPower(S, i))}`));
+    bouts.append(d); });
+  // the bands to choose from, a few to a page
+  const per = innerHeight < 620 || innerWidth < 560 ? 3 : 4, pages = Math.max(1, Math.ceil(S.bands.length / per));
+  tourneyPage = Math.min(tourneyPage, pages - 1);
+  const list = el('div', 'tlist');
+  for (const b of S.bands.slice(tourneyPage * per, tourneyPage * per + per)) {
+    const ok = b.train <= 0, o = ok ? G.tourneyOdds(S, b) : null;
+    const r = el('button', 'tband' + (b.id === tourneyPick ? ' on' : ''));
+    r.append(el('b', null, b.name), el('small', null, ok ? `${G.callingOf(b).name}, ${b.men} strong, strength ${Math.round(o.power)}` : 'Still training'));
+    if (ok) { const od = el('span', 'todds'); o.each.forEach((p, i) => od.append(el('i', 'p' + Math.round(p * 4), `${i + 1}`))); r.append(od); r.title = o.each.map((p, i) => `Bout ${i + 1}: ${G.oddsWord(p)}`).join(', '); }
+    r.disabled = !ok;
+    r.addEventListener('click', () => { tourneyPick = b.id; Snd.play('tap'); showTourney(sc); });
+    list.append(r);
   }
-  const sk = el('button', 'road petans'); sk.append(el('b', null, 'Watch from the side'));
-  sk.addEventListener('click', () => { G.skipTourney(S); S.scenes = S.scenes.filter((x) => x !== sc); hideCard(); readLog(); save(); hud(); afterCard(); });
-  rows.append(sk);
-  const P = G.TOURNEY;
+  const nav = el('div', 'tnav');
+  if (pages > 1) { const pv = btn('bb sm', 'Back', () => { tourneyPage--; showTourney(sc); }); pv.disabled = tourneyPage === 0; const nx = btn('bb sm', 'More bands', () => { tourneyPage++; showTourney(sc); }); nx.disabled = tourneyPage >= pages - 1; nav.append(pv, el('small', null, `${tourneyPage + 1} of ${pages}`), nx); }
+  // the picked band, close up
+  const b = S.bands.find((x) => x.id === tourneyPick), det = el('div', 'tdet');
+  if (b) {
+    const o = G.tourneyOdds(S, b), H = b.hero && G.HEROES[b.hero];
+    const L = el('div', 'tled');
+    const row = (k, v) => { const d = el('div'); d.append(el('span', null, k), el('b', null, v)); L.append(d); };
+    row('Arms', G.gearOf(b, 'arms').name); row('Armor', G.gearOf(b, 'armour').name); row('Boots and packs', G.gearOf(b, 'kit').name);
+    if (narrow) row(`${G.rankOf(b).name}, ${G.stanceOf(b).name.toLowerCase()}`, `${H ? `with ${H.name}, ` : ''}health ${Math.round(b.hp)}`);
+    else { row('Rank and stance', `${G.rankOf(b).name}, ${G.stanceOf(b).name.toLowerCase()}`); row('Hero', H ? H.name : 'None'); row('Health', `${Math.round(b.hp)} in 100`); }
+    det.append(el('h3', null, b.name), L,
+      el('p', 'tsum', o.each.map((p, i) => `${i ? 'bout' : 'Bout'} ${i + 1} ${G.oddsWord(p)}`).join(', ') + `. Winning all three: ${o.all >= 0.05 ? `${Math.round(o.all * 100)} times in 100` : G.oddsWord(o.all)}. About ${o.crowns} crowns on average.`));
+  } else det.append(el('p', 'tsum', 'No band is ready. Muster one at the keep for next Highsun.'));
+  const acts = el('div', 'acts');
+  const go = btn('big', 'Enter this band', () => { if (!b) return; G.enterTourney(S, b); Snd.play('horn'); close(); });
+  go.disabled = !b;
+  acts.append(go, btn('big bone', 'Watch from the side', () => { G.skipTourney(S); close(); }));
+  const cols = el('div', 'tcols'); const left = el('div', 'tleft'); left.append(list, nav); cols.append(left, det);
   showCard([el('div', 'kick', 'Highsun, the tourney field'), el('h2', null, 'The Highsun tourney'),
-    el('p', 'hq', `${rivals.join(', ').replace(/, ([^,]*)$/, ' and $1')} have ridden in. Three bouts, each harder than the last, with blunted spears. ${P.prize[0]}, ${P.prize[1]} and ${P.prize[2]} crowns for the bouts won, and glad hearts for champions.`), rule(), rows], false, 'wide petition');
+    ...(narrow ? [] : [el('p', 'tiny tintro', `Three bouts with blunted spears, each harder than the last; nobody is killed. Champions bring home glad hearts (+${P.mood} content).`)]), bouts, cols, acts], false, 'wide tourney');
 }
 // What needs the player: the few things worth a look now, each with a way to get there.
 function needsNow() {
@@ -2924,9 +3002,9 @@ function showScene(sc) {
     for (const an of G.petitionAnswers(S, sc.id)) {
       const why = G.petitionWhyNot(S, sc.id, an.i);
       const o = el('button', 'road petans' + (an.cls ? ' mine' : ''));
-      const c = an.cost ? costLine({ crowns: an.cost.crowns || 0, timber: an.cost.timber || 0, stone: an.cost.stone || 0 }, true) : null;
       o.append(el('b', null, an.label));
-      const sub = el('small'); if (an.cls) sub.append(`${G.LORD_CLASSES[an.cls].name} only`); if (c && (an.cost.crowns || an.cost.timber || an.cost.stone)) { if (an.cls) sub.append(' \u00b7 '); sub.append(c); } if (an.cost && an.cost.grain) sub.append(`${sub.childNodes.length ? ' \u00b7 ' : ''}${an.cost.grain} grain`); if (why) sub.append(`${sub.childNodes.length ? ' \u00b7 ' : ''}${why}`);
+      const sub = el('small'); if (an.cls) sub.append(`${G.LORD_CLASSES[an.cls].name} only \u00b7 `);
+      sub.append(deltaLine(G.answerEffects(an).filter(([k]) => k !== 'lordxp')));
       if (sub.childNodes.length) o.append(sub);
       o.disabled = !!why;
       o.addEventListener('click', () => { if (G.petitionAnswer(S, sc.id, an.i)) { Snd.play('tap'); readLog(); next(); } });
@@ -2979,7 +3057,7 @@ function showScene(sc) {
     for (const w of sc.winners.slice(0, 6)) prize(`Best ${G.TRADES[w.trade].name.toLowerCase()}`, w.name);
     if (!sc.winners.length) prize('Games on the green', 'Everyone');
     Snd.play('feast');
-    showCard([el('div', 'kick', `Year ${sc.year}, Graymarch`), el('h2', null, 'The harvest fair'), artImg('lr-fair', 'hbig wide'), L, rule(), el('p', 'tiny', 'Each winner learned from showing their trade, and everyone else from watching. Folk are gladder for a month.'), b]);
+    showCard([el('div', 'kick', `Year ${sc.year}, Graymarch`), el('h2', null, 'The harvest fair'), artImg('lr-fair', 'hbig wide'), L, rule(), el('p', 'tiny', 'Each winner learned from showing their trade, and everyone else from watching. Folk are gladder for a month (+8 content).'), b]);
   } else {
     b.append(btn('big', 'Carry on', next));
     scene('triumph', `ouldeon-won-${sc.road}`);
