@@ -6,7 +6,7 @@
 // the heroes who settle them. Milestone 4: the Wither, Auger raids, the Processed, and bands.
 // Quarter names, bonuses, every hero line, band names and threat numbers are drafts for Eric.
 
-export const VERSION = '0.27.0';
+export const VERSION = '0.28.0';
 export const SAVE_KEY = 'lr-save';
 
 // The Wellon year as the game counts it, from planting to the end of winter. Month names are
@@ -834,11 +834,13 @@ export function pathTiles(S) {
   pathCache.key = key; pathCache.S = S; pathCache.set = set;
   return set;
 }
-// Milestone 19 (draft): the ways folk walk wear in over time. A new way is a faint trail; with use it
-// becomes a track, then a road. Each is faster to walk than the last. Ways nobody uses grass over again.
-export const WEAR = { track: 80, road: 220, most: 400, speed: [1, 1.1, 1.25, 1.45], names: ['', 'Trail', 'Track', 'Road'] };
+// Milestone 19 (draft, Eric's idea of 28 Dec): the ways folk walk wear in over time. First the grass is only
+// trodden, then a dirt path shows, then with long use the way is laid with stone, and at last with cobbles.
+// Each is faster to walk than the last. Dirt nobody walks grasses over in days; stone and cobbles last far longer.
+// Levels: 0 none, 1 trodden grass, 2 dirt path, 3 stone road, 4 cobbled road. (Older saves' tracks are dirt, roads stone.)
+export const WEAR = { dirt: 30, stone: 220, cobble: 520, most: 720, track: 80, road: 220, speed: [1, 1.04, 1.12, 1.25, 1.45], names: ['', 'Trodden grass', 'Dirt path', 'Stone road', 'Cobbled road'] };
 export const wearAt = (S, key) => (S.wear && S.wear[key]) || 0;
-export const wayLevel = (w) => (w >= WEAR.road ? 3 : w >= WEAR.track ? 2 : w > 0 ? 1 : 0);
+export const wayLevel = (w) => (w >= WEAR.cobble ? 4 : w >= WEAR.stone ? 3 : w >= WEAR.dirt ? 2 : w > 0 ? 1 : 0);
 export function wayAt(S, x, y) { return Math.max(wayLevel(wearAt(S, Math.round(x - 0.5) + ',' + Math.round(y - 0.5))), wayLevel(wearAt(S, Math.floor(x) + ',' + Math.floor(y)))); }
 export const onPath = (S, x, y) => wayAt(S, x, y) > 0;
 // The best way that reaches a building's door: what its folk walk to work on.
@@ -853,7 +855,7 @@ function wearDaily(S) {
   for (const key of on) S.wear[key] = Math.min(WEAR.most, (S.wear[key] || 0) + add);
   // bands wear their own ways wherever they march
   for (const b of S.bands) if (b.tx != null) { const key = Math.floor(b.x) + ',' + Math.floor(b.y); const t = tileAt(S, Math.floor(b.x), Math.floor(b.y)); if ((t === 'grass' || t === 'hill') && !buildingAt(S, Math.floor(b.x), Math.floor(b.y))) S.wear[key] = Math.min(WEAR.most, (S.wear[key] || 0) + 2); }
-  for (const key of Object.keys(S.wear)) if (!on.has(key)) { S.wear[key] -= 1.5; if (S.wear[key] <= 0) delete S.wear[key]; }
+  for (const key of Object.keys(S.wear)) if (!on.has(key)) { S.wear[key] -= S.wear[key] >= WEAR.stone ? 0.25 : 1.5; if (S.wear[key] <= 0) delete S.wear[key]; }
 }
 export const bridgeBuilt = (S) => S.people >= 40 && S.buildings.some((b) => b.kind === 'woodcut' && b.work <= 0);
 // Weather, the same for everyone on a given day: rain in spring and autumn now and then, snow in deep winter.

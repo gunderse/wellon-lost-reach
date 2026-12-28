@@ -900,7 +900,7 @@ function folkSpots() {
     const t = held ? heldWalk.t : (t0 + p.seed * 0.37) % 1;
     if (popUnit && popUnit.type === 'folk' && popUnit.id === p.id && !held) heldWalk = { id: p.id, t };
     let x, y, dx = 0;
-    // a better way to work is a shorter walk: trail, track and road each get them there sooner
+    // a better way to work is a shorter walk: trodden grass, dirt, stone and cobbles each get them there sooner
     const wb = work[2], go = 0.17 / G.WEAR.speed[wb ? wayFor(wb) : 0];
     if (t < 0.15) { [x, y] = home; }
     else if (t < 0.15 + go) { const k = (t - 0.15) / go; x = home[0] + (work[0] - home[0]) * k; y = home[1] + (work[1] - home[1]) * k; dx = work[0] - home[0]; }
@@ -1327,6 +1327,56 @@ function propsFor(kind, tx, ty, list) {
       list.push({ x: gx, foot: gy, tuft: true, fn: (c, m) => { if (m === 9 || m === 10) return; if (!pieceW(c, 'lr-tuft' + tv, gx, gy, tw, m, hash(tx, ty, 83) < 0.5)) pieceW(c, 'fx-tuft', gx, gy, tw, m); } }); }
   }
 }
+// Road tiles (Eric's painted sets from the art kit, one tile to a grid square). The art's own directions:
+// a straight runs left to right, a bend joins right and bottom, a T joins left, right and bottom, an end comes
+// in from the right. Each tile is turned to fit its neighbors, and drawn on the ground in the same perspective as the fields.
+const RD_DIRT = (m) => (m === 9 || m === 10 ? 'rd-dc' : m >= 6 ? 'rd-ir' : m >= 3 ? 'rd-gd' : 'rd-gr');
+const roadSet = (lv, m) => (lv === 2 ? RD_DIRT(m) : `${lv === 3 ? 'rd-sn' : 'rd-cb'}-${m === 9 || m === 10 ? 'snow' : 'fair'}`);
+// N 1, E 2, S 4, W 8; a quarter turn clockwise takes N to E, E to S, S to W, W to N
+const rot1 = (b) => ((b << 1) | (b >> 3)) & 15;
+const RD_BASE = { end: 2, st: 10, cn: 6, tj: 14, x4: 15 };
+function roadPiece(mask) {
+  const n = [1, 2, 4, 8].filter((d) => mask & d).length;
+  const kind = n === 4 ? 'x4' : n === 3 ? 'tj' : n === 2 ? (mask === 5 || mask === 10 ? 'st' : 'cn') : 'end';
+  let b = RD_BASE[kind]; if (!n) return [kind, 0];
+  for (let r = 0; r < 4; r++) { if (b === mask) return [kind, r]; b = rot1(b); }
+  return [kind, 0];
+}
+const RD_PAT = new Map();
+function roadPat(name, r) {
+  const key = name + '|' + r; let p = RD_PAT.get(key);
+  if (p) return p;
+  const im = art(name); if (!im) return null;
+  const n = im.naturalWidth, cv = document.createElement('canvas'); cv.width = cv.height = n;
+  const x = cv.getContext('2d'); x.translate(n / 2, n / 2); x.rotate(r * Math.PI / 2); x.drawImage(im, -n / 2, -n / 2, n, n);
+  p = { pat: ctx.createPattern(cv, 'no-repeat'), size: n }; RD_PAT.set(key, p);
+  return p;
+}
+function roadTile(c, px, py, lv, m, lvAt) {
+  // join to worn neighbors that are paths too; a way that ends by a building runs on to its door
+  let mask = 0;
+  if (lvAt(px, py - 1) >= 2) mask |= 1; if (lvAt(px + 1, py) >= 2) mask |= 2; if (lvAt(px, py + 1) >= 2) mask |= 4; if (lvAt(px - 1, py) >= 2) mask |= 8;
+  if ([1, 2, 4, 8].filter((d) => mask & d).length < 2) for (const [d, dx, dy] of [[4, 0, 1], [1, 0, -1], [8, -1, 0], [2, 1, 0]]) {
+    if (mask & d) continue; const b = G.buildingAt(S, px + dx, py + dy); if (b && b.kind !== 'field' && b.kind !== 'wall' && b.kind !== 'stakes') { mask |= d; break; }
+  }
+  const [kind, r] = roadPiece(mask);
+  const h = hash(px, py, 61), v = kind === 'st' ? 1 + Math.floor(h * 3) : kind === 'cn' ? 1 + Math.floor(h * 2) : '';
+  const g = roadPat(`${roadSet(lv, m)}-${kind}${v}`, r); if (!g) return false;
+  const x0 = px * TILE, y0 = py * TILE, q = corners(x0, y0, x0 + TILE, y0 + TILE); if (!q) return true;
+  const sc = TILE / g.size;
+  if (topDown) { const k = q[0][2]; g.pat.setTransform(new DOMMatrix([k * sc, 0, 0, k * sc, viewW() / 2 + (x0 - cam.x) * k, midY() + (y0 - cam.y) * k])); }
+  else {
+    const [fl, , , nl] = q, kf = fl[2], kn = nl[2];
+    const ya = camY() - focal() / kf, yb = camY() - focal() / kn;
+    const dwy = yb - ya || 1, xm = x0 + TILE / 2, ym = (ya + yb) / 2;
+    const A = (kf + kn) / 2, C = (xm - cam.x) * (kn - kf) / dwy, D = (nl[1] - fl[1]) / dwy;
+    const E = viewW() / 2 + (xm - cam.x) * A - A * xm - C * ym, F = (fl[1] + nl[1]) / 2 - D * ym;
+    g.pat.setTransform(new DOMMatrix([A * sc, 0, C * sc, D * sc, E + A * x0 + C * y0, F + D * y0]));
+  }
+  c.globalAlpha = 1; quad(c, q); c.fillStyle = g.pat; c.fill();
+  return true;
+}
+
 function draw() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = '#1d140d'; ctx.fillRect(0, 0, W, H);
@@ -1386,21 +1436,22 @@ function draw() {
   }
   // fields lie on the ground
   for (const b of S.buildings) if (b.kind === 'field') fieldPersp(ctx, b, m, b.work > 0 ? 0.35 + 0.5 * (1 - b.work / b.workTotal) : 1);
-  // worn ways: a faint, narrow trail at first, then a track, then a broad road with a stone edge. Faint under snow.
-  { const pt = gtex('lr-gr-path', m, '', false); if (pt) { const sn = m === 9 || m === 10;
+  // worn ways: trodden grass at first, then Eric's painted road tiles: a dirt path (in the season's own dirt),
+  // a stone road, and at last cobbles, each joined to its neighbors as a straight, bend, T, crossing or end.
+  { const pt = gtex('lr-gr-path', m, '', false), sn = m === 9 || m === 10;
     const lvAt = (x, y) => G.wayLevel(G.wearAt(S, x + ',' + y));
     for (const key in S.wear || {}) { const [px, py] = key.split(',').map(Number); if (py < yFar || py > yNear || G.tileAt(S, px, py) === 'ford') continue;
       const lv = lvAt(px, py); if (!lv) continue;
-      const ins = [0, 12, 8, 4][lv];
-      // join to the next worn tile so the way runs on without gaps
+      if (lv >= 2 && roadTile(ctx, px, py, lv, m, lvAt)) continue;
+      if (!pt) continue;
+      const ins = lv === 1 ? 12 : 8;
       const has = (dx, dy) => lvAt(px + dx, py + dy) > 0;
       const x0 = px * TILE + (has(-1, 0) ? 0 : ins), x1 = (px + 1) * TILE - (has(1, 0) ? 0 : ins), y0 = py * TILE + (has(0, -1) ? 0 : ins), y1 = (py + 1) * TILE - (has(0, 1) ? 0 : ins);
       const q2 = corners(x0, y0, x1, y1); if (!q2) continue;
-      ctx.globalAlpha = (sn ? 0.4 : 1) * [0, 0.42, 0.8, 0.95][lv];
+      ctx.globalAlpha = (sn ? 0.4 : 1) * (lv === 1 ? 0.42 : 0.8);
       quad(ctx, q2); fillTex(ctx, q2, x0, x1, pt);
-      if (lv === 3 && !sn) { ctx.globalAlpha = 0.5; ctx.strokeStyle = '#6d6458'; ctx.lineWidth = 1.5; for (const [dx, dy, ax, ay, bx, by] of [[-1, 0, x0, y0, x0, y1], [1, 0, x1, y0, x1, y1], [0, -1, x0, y0, x1, y0], [0, 1, x0, y1, x1, y1]]) { if (has(dx, dy)) continue; const e = corners(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx) + (ax === bx ? 0.01 : 0), Math.max(ay, by) + (ay === by ? 0.01 : 0)); if (!e) continue; ctx.beginPath(); ctx.moveTo(e[0][0], e[0][1]); ctx.lineTo(e[2][0], e[2][1]); ctx.stroke(); } }
     }
-    ctx.globalAlpha = 1; } }
+    ctx.globalAlpha = 1; }
   for (const b of S.buildings) if (b.flood > 0) { const fq = corners(b.x * TILE - 4, b.y * TILE - 4, (b.x + 1) * TILE + 4, (b.y + 1) * TILE + 4); const ft = gtex('lr-gr-flood', m, '', false); if (fq && ft) { ctx.globalAlpha = 0.82; quad(ctx, fq); fillTex(ctx, fq, b.x * TILE - 4, (b.x + 1) * TILE + 4, ft); ctx.globalAlpha = 1; } }
   if (!topDown) fogWash(ctx, vw, haze);
   else gridLines(ctx, yFar, yNear, cam.x - vw / 2 / tk - TILE, cam.x + vw / 2 / tk + TILE);
@@ -1510,7 +1561,7 @@ const NO_ART = new Set();
 for (const h of G.HERO_ORDER) if (!NO_ART.has(h)) for (const k of ['pt', 'fg']) { const im = new Image(); im.src = `art/${k}-${h}.webp`; im.onload = () => { dirty = true; }; HIMG[k + h] = im; }
 // Painted pieces from the Wellon art kit, where the kit already has them. Each has a snowy copy made once, for winter.
 const ART = {};
-for (const n of ['lr-wall1', 'lr-wall2', 'lr-wall3', 'lr-wall-broken', 'lr-stakes', 'lr-archers1', 'lr-archers2', 'lr-archers3', 'lr-hill1', 'lr-hill2', 'lr-hill3', 'lr-tuft1', 'lr-tuft2', 'lr-wheatrow', 'ic-season', 'ic-saves', 'ic-sheaf', 'ic-logs', 'ic-stoneblock', 'ic-villagers', 'ic-heart', 'ic-charter-seal', 'ic-feast-table', 'ic-muster-banner', 'ic-field', ...['drill', 'butts', 'course', 'staffs'].flatMap((k) => [1, 2, 3].map((i) => `lr-${k}${i}`)), 'ic-battle', 'fx-clash', 'lr-milestone', 'lr-standard', 'hs-pine', 'hs-pine2', 'fx-pebbles', 'fx-tuft', 'fg-militia', 'fg-processed', 'fg-auger', 'hs-cottage1', 'hs-cottage2',
+for (const n of [...['rd-gr', 'rd-gd', 'rd-ir', 'rd-dc', 'rd-sn-fair', 'rd-sn-snow', 'rd-cb-fair', 'rd-cb-snow'].flatMap((p) => ['st1', 'st2', 'st3', 'cn1', 'cn2', 'tj', 'x4', 'end'].map((e) => `${p}-${e}`)), 'lr-wall1', 'lr-wall2', 'lr-wall3', 'lr-wall-broken', 'lr-stakes', 'lr-archers1', 'lr-archers2', 'lr-archers3', 'lr-hill1', 'lr-hill2', 'lr-hill3', 'lr-tuft1', 'lr-tuft2', 'lr-wheatrow', 'ic-season', 'ic-saves', 'ic-sheaf', 'ic-logs', 'ic-stoneblock', 'ic-villagers', 'ic-heart', 'ic-charter-seal', 'ic-feast-table', 'ic-muster-banner', 'ic-field', ...['drill', 'butts', 'course', 'staffs'].flatMap((k) => [1, 2, 3].map((i) => `lr-${k}${i}`)), 'ic-battle', 'fx-clash', 'lr-milestone', 'lr-standard', 'hs-pine', 'hs-pine2', 'fx-pebbles', 'fx-tuft', 'fg-militia', 'fg-processed', 'fg-auger', 'hs-cottage1', 'hs-cottage2',
   'lr-gr-grass', 'lr-gr-hill', 'lr-gr-rock', 'lr-gr-wither', 'lr-sky-spring', 'lr-sky-summer', 'lr-sky-autumn', 'lr-sky-winter',
   'lr-longhouse', 'lr-granary', 'lr-granary2', 'lr-granary3', 'lr-woodcut', 'lr-woodcut2', 'lr-woodcut3', 'lr-quarry', 'lr-quarry2', 'lr-quarry3',
   'lr-counting', 'lr-counting2', 'lr-counting3', 'lr-market', 'lr-market2', 'lr-market3', 'lr-keep', 'lr-farm', 'lr-farm2', 'lr-forge', 'lr-forge2', 'lr-forge3',
@@ -2655,7 +2706,7 @@ function showHelp() {
   item('Settlers', 'They come when there are beds, grain to last to next Longlight, and goodwill. Nobody travels in deep winter.');
   item('Quarters', `With 20 folk, choose Quarters in the build menu. Six heroes want to settle, but the Reach has room for ${G.QUARTER_MAX}.`);
   item('Bands', 'Muster at the keep, then tap a foe to send them. A hero can ride with a band, and training grounds on the Training tab make bands stronger.');
-  item('Folk', 'Tap anyone walking to give them work or practice; Everyone lists who is skilled at what. Busy ways wear into faster roads.');
+  item('Folk', 'Tap anyone walking to give them work or practice; Everyone lists who is skilled at what. Busy ways wear from dirt to stone to cobbles, each faster to walk.');
   item('Your lord', 'The round button at the top left. Your lord grows with the Reach and has deeds to do.');
   item('Looking', 'Drag to look around; pinch or use the wheel to zoom. The grid button switches to a flat view.');
   showCard([el('h2', null, 'How the Reach works'), rule(), L, el('div', 'cbtns', null)], true, 'wide');
