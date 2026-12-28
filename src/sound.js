@@ -179,7 +179,7 @@ export function setVolume(k, v) {
 // ---------- the world: wind, birds and the sea, quietly under everything ----------
 // The game tells it what the land is like; it keeps a wind bed, a surf swell on the shore, and birdsong
 // in spring and summer days. Effects off or the world slider at nothing silences it.
-let world = null, worldWant = { wind: 0.3, surf: 0, birds: 0, rain: 0, night: false }, worldDuck = 1, birdTimer = null;
+let world = null, worldWant = { wind: 0.3, surf: 0, birds: 0, rain: 0, farm: 0, night: false }, worldDuck = 1, birdTimer = null;
 function loopNoise(sec) {
   const n = Math.floor(ctx.sampleRate * sec), buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
   let b = 0; for (let i = 0; i < n; i++) { b = 0.985 * b + 0.15 * (Math.random() * 2 - 1); d[i] = b; } // brown-ish, soft
@@ -219,6 +219,7 @@ function worldLevel(d) {
   if (R.surf) { world.sg.gain.setTargetAtTime(0, t, 0.8); R.surf.gain.setTargetAtTime(1.1 * worldWant.surf, t, 1.5); }
   if (R.rain) { world.rg.gain.setTargetAtTime(0, t, 0.8); R.rain.gain.setTargetAtTime(1.1 * (worldWant.rain || 0), t, 1.5); }
   if (R.birds) R.birds.gain.setTargetAtTime(day ? 0.9 * (worldWant.birds || 0) : 0, t, 2);
+  if (R.farm) R.farm.gain.setTargetAtTime(day ? 0.55 * (worldWant.farm || 0) * (1 - 0.7 * (worldWant.rain || 0)) : 0, t, 2.5);
   if (R.night) R.night.gain.setTargetAtTime(worldWant.night && !(worldWant.rain > 0.3) ? 0.6 : 0, t, 2);
 }
 function chirp() {
@@ -237,6 +238,18 @@ export function setWorld(w) {
   if (!ctx || ctx.state !== 'running') return;
   buildWorld(); worldLevel();
   if (!birdTimer) { const next = () => { birdTimer = setTimeout(() => { chirp(); next(); }, 1800 + Math.random() * 5200); }; next(); }
+  if (!callTimer) { const next = () => { callTimer = setTimeout(() => { call(); next(); }, 14000 + Math.random() * 26000); }; next(); }
+}
+let callTimer = null;
+function call() {
+  if (!world || !fxOnF || stopped() || vol.world <= 0 || worldWant.night || (worldWant.rain || 0) > 0.3) return;
+  const pool = [...(worldWant.farm > 0.15 ? CALLS.farm : []), ...(worldWant.surf > 0.5 ? CALLS.shore : [])];
+  if (!pool.length) return;
+  const m = pool[Math.floor(Math.random() * pool.length)], b = bufs.get(m[0]); if (!b) return;
+  const src = ctx.createBufferSource(), g = ctx.createGain(), pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+  src.buffer = b; src.playbackRate.value = 0.94 + Math.random() * 0.12; g.gain.value = m[1] * Math.min(1, 0.5 + worldWant.farm);
+  if (pan) { pan.pan.value = Math.random() * 1.4 - 0.7; src.connect(g); g.connect(pan); pan.connect(world.out); } else { src.connect(g); g.connect(world.out); }
+  src.start();
 }
 
 function tone({ type = 'triangle', f = 440, to = null, at = 0, len = 0.15, vol = 0.3, cut = 3000, q = 0.7 }) {
@@ -350,18 +363,43 @@ export const SAMPLES = {
   splash: ['build/splash', 1],
   flood: ['build/flood', 1],
 };
-const WORLD_LOOPS = { wind: 'world/wind', surf: 'world/sea', rain: 'world/rain', birds: 'world/meadow', night: 'world/forest-night' };
-export const SFX_FILES = [...new Set([...Object.values(SAMPLES).map((x) => x[0]), ...Object.values(WORLD_LOOPS)])].map((n) => `sfx/${n}.mp3`);
+// Eric's village set (27 Dec): each kind of building sounds its own way when tapped. [file, volume, longest]; a list
+// gives one per level. Kinds with no fitting recording yet keep the plain tap (their own sounds are being made).
+const SELECT = {
+  keep: ['buildings/manor-house', 0.8, 1.6],
+  cottage: ['buildings/village-house', 0.8, 1.4],
+  granary: ['buildings/granary', 0.8, 1.4],
+  woodcut: ['buildings/carpenter', 0.8, 1.4],
+  counting: ['coins/coins', 0.8],
+  market: ['buildings/market-stall', 0.8, 1.4],
+  pasture: [['buildings/sheepfold', 0.8, 1.6], ['buildings/sheepfold', 0.8, 1.6], ['buildings/cowshed', 0.8, 1.6]],
+  well: ['buildings/village-well', 0.8, 1.6],
+  forge: ['buildings/blacksmith', 0.8, 1.5],
+  dock: ['birds/gull', 0.6, 1.5],
+  hall: ['buildings/inn', 0.8, 1.5],
+  keepers: ['buildings/chapel', 0.7, 1.8],
+  archers: ['combat/bow-shot', 0.9],
+  wall: [['doors/wood-barn-close', 0.8, 1.4], ['doors/stone-passage-close', 0.8, 1.4], ['doors/stone-citadel-close', 0.8, 1.6]],
+  tower: ['doors/stone-passage-open', 0.8, 1.6],
+  hold: ['doors/stone-tomb-open', 0.8, 1.8],
+};
+// Now and then, a farm animal across the Reach once there are pens, and a gull on the shore.
+const CALLS = { farm: [['animals/sheep', 0.35], ['animals/lamb-distant', 0.4], ['animals/cow', 0.3], ['animals/sheep-flock', 0.3]], shore: [['birds/gull', 0.3]] };
+const WORLD_LOOPS = { wind: 'world/wind', surf: 'world/sea', rain: 'world/rain', birds: 'world/meadow', night: 'world/forest-night', farm: 'ambience/farmyard' };
+const selFiles = Object.values(SELECT).flatMap((v) => (Array.isArray(v[0]) ? v.map((x) => x[0]) : [v[0]]));
+const callFiles = Object.values(CALLS).flat().map((x) => x[0]);
+export const SFX_FILES = [...new Set([...Object.values(SAMPLES).map((x) => x[0]), ...Object.values(WORLD_LOOPS), ...selFiles, ...callFiles])].map((n) => `sfx/${n}.mp3`);
 const bufs = new Map(); let sfxLoading = false;
 function loadSfx() {
   if (sfxLoading || !ctx || typeof fetch !== 'function') return; sfxLoading = true;
-  const names = [...Object.values(WORLD_LOOPS), ...new Set(Object.values(SAMPLES).map((x) => x[0]))];
+  const names = [...Object.values(WORLD_LOOPS), ...new Set([...Object.values(SAMPLES).map((x) => x[0]), ...selFiles, ...callFiles])];
   let i = 0;
   const next = () => { const n = names[i++]; if (!n) return; fetch(`sfx/${n}.mp3`).then((r) => (r.ok ? r.arrayBuffer() : null)).then((ab) => ab && new Promise((ok) => ctx.decodeAudioData(ab, ok, () => ok(null)))).then((b) => { if (b) { bufs.set(n, b); if (Object.values(WORLD_LOOPS).includes(n)) worldRecorded(); } }).catch(() => {}).then(next); };
   for (let k = 0; k < 4; k++) next();
 }
-function playSample(name) {
-  const m = SAMPLES[name], b = m && bufs.get(m[0]);
+function playSample(name) { return playFile(SAMPLES[name]); }
+function playFile(m) {
+  const b = m && bufs.get(m[0]);
   if (!b) return false;
   const t = ctx.currentTime, src = ctx.createBufferSource(), g = ctx.createGain();
   src.buffer = b; g.gain.value = m[1];
@@ -393,5 +431,15 @@ export function play(name) {
   try { if (!playSample(name)) s.play(); } catch { /* a browser without some node type: stay quiet */ }
 }
 export const SOUND_NAMES = Object.keys(SOUNDS);
+// A building, old watchtower or old hold tapped: its own sound, or the plain tap until that has loaded.
+let lastSel = 0;
+export function select(kind, level = 0) {
+  if (!fxOnF || stopped()) return;
+  let m = SELECT[kind]; if (m && Array.isArray(m[0])) m = m[Math.min(level, m.length - 1)];
+  if (!m || !ensure() || ctx.state !== 'running') { play('tap'); return; }
+  const now = ctx.currentTime; if (now - lastSel < 0.25) return; lastSel = now;
+  try { if (!playFile(m)) play('tap'); } catch { /* stay quiet */ }
+}
+export const SELECT_KINDS = Object.keys(SELECT);
 // For the checks: whether the sound is running, and whether the music is playing.
 export const state = () => ({ ctx: ctx ? ctx.state : 'none', music: !!(track && !track.el.paused), held, hidden });

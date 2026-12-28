@@ -1830,7 +1830,7 @@ function aimAt(tb, r) {
 }
 
 function openPop(x, y) {
-  Snd.play('tap');
+  const ob = S && G.buildingAt(S, x, y); if (ob) Snd.select(ob.kind, ob.level || 0); else Snd.play('tap');
   popFor = { x, y }; sel = { x, y }; popUnit = null; popPin = null; dirty = true;
   renderPop();
 }
@@ -2286,7 +2286,7 @@ function tap(sx, sy) {
     buildArm = null; status('');
   }
   if (u && u.type === 'folk' && h && h.b && h.b.kind !== 'field') { const w = WALK.get(u.id); if (!w || w[1] < (h.b.y + G.sizeOf(h.b.kind)) * TILE - 2) u = null; }
-  if (u) { if (popUnit && popUnit.type === u.type && popUnit.id === u.id) closePop(); else { openUnit(u.type, u.id); status(''); } return; }
+  if (u) { if (popUnit && popUnit.type === u.type && popUnit.id === u.id) closePop(); else { if (u.type === 'tower' || u.type === 'hold') Snd.select(u.type); openUnit(u.type, u.id); status(''); } return; }
   if (!h) { closePop(); return; }
   const { x, y, b } = h;
   const cur = popFor && G.buildingAt(S, popFor.x, popFor.y);
@@ -3571,7 +3571,10 @@ function worldSound() {
   const grey = G.witherDepth(S) / G.MAP_W;
   const birds = ([0.9, 1, 0.35, 0][season]) * Math.max(0, 1 - grey * 2.5);
   const wx = G.weatherOf(S);
-  Snd.setWorld({ wind: Math.min(1, wind + (wx ? 0.15 : 0)), surf: M.coast ? 0.75 : 0.12, birds: wx === 'rain' ? 0 : birds, rain: wx === 'rain' ? 1 : 0 });
+  // a farmyard murmur once there are sheepfolds and fields, quiet in winter
+  const pens = S.buildings.filter((b) => b.kind === 'pasture' && !b.burnt).length, fields = S.buildings.filter((b) => b.kind === 'field' && !b.burnt).length;
+  const farm = Math.min(1, pens * 0.3 + fields * 0.05) * [0.8, 1, 0.7, 0.15][season] * Math.max(0, 1 - grey * 2.5);
+  Snd.setWorld({ wind: Math.min(1, wind + (wx ? 0.15 : 0)), surf: M.coast ? 0.75 : 0.12, birds: wx === 'rain' ? 0 : birds, rain: wx === 'rain' ? 1 : 0, farm });
 }
 function frame(now) {
   const dt = Math.min(0.25, (now - lastT) / 1000); lastT = now;
