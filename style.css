@@ -16,15 +16,15 @@ body::after { bottom: 0; height: calc(var(--sb) + 110px); background: linear-gra
 
 /* Icons drawn as small SVGs, in bone. */
 .ico { display: inline-block; width: 20px; height: 20px; background: center / contain no-repeat; flex: 0 0 auto; }
-.ico.grain { background-image: url(art/ic-grain.webp); }
-.ico.timber { background-image: url(art/ic-timber.webp); }
-.ico.stone { background-image: url(art/ic-stone.webp); }
-.ico.people { background-image: url(art/ic-folk.webp); }
-.ico.mood { background-image: url(art/ic-content.webp); }
-.ico.pause { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%232b2118'%3E%3Crect x='6' y='5' width='4' height='14' rx='1'/%3E%3Crect x='14' y='5' width='4' height='14' rx='1'/%3E%3C/svg%3E"); }
-.ico.play { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%232b2118'%3E%3Cpath d='M7 5l12 7-12 7z'/%3E%3C/svg%3E"); }
-.ico.music { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%232b2118'%3E%3Cpath d='M9 17V5l11-2v12' stroke='%232b2118' stroke-width='2' fill='none'/%3E%3Ccircle cx='6.5' cy='17.5' r='3'/%3E%3Ccircle cx='17.5' cy='15.5' r='3'/%3E%3C/svg%3E"); }
-.ico.gear { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232b2118' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M4 7h16M4 12h16M4 17h16'/%3E%3C/svg%3E"); }
+.ico.grain { background-image: url(art/ic-sheaf.webp); }
+.ico.timber { background-image: url(art/ic-logs.webp); }
+.ico.stone { background-image: url(art/ic-stoneblock.webp); }
+.ico.people { background-image: url(art/ic-villagers.webp); }
+.ico.mood { background-image: url(art/ic-heart.webp); }
+.ico.pause { background-image: url(art/ic-pause.webp); }
+.ico.play { background-image: url(art/ic-play.webp); }
+.ico.music { background-image: url(art/ic-music.webp); }
+.ico.gear { background-image: url(art/ic-menu.webp); }
 .off .ico.music { opacity: .35; }
 
 /* Top bar: the date, then what the Reach holds. */
@@ -927,3 +927,13 @@ p, .blurb, .hq, .tiny { text-wrap: pretty; }
 #card.seasoncard .sicon { width: 54px; height: 54px; object-fit: contain; display: block; margin: 0 auto 2px; }
 #card .ledger.season b.up { color: var(--good); } #card .ledger.season b.down { color: var(--bad); }
 #card .snotes { margin: 4px 0; } #card .snotes p { margin: 2px 0; } #card .snotes p.good { color: #cfe3a8; } #card .snotes p.bad { color: #f0b49c; }
+
+/* v0.27: Eric's painted button symbols (Lost Reach 20) */
+.ico.plus { background-image: url(art/ic-faster.webp); }
+.ico.minus { background-image: url(art/ic-slower.webp); }
+.ico.grid { background-image: url(art/ic-grid.webp); }
+#ctl .rb .ico, #p-ctl .rb .ico { width: 22px; height: 22px; filter: drop-shadow(0 1px 1px rgba(0,0,0,.45)); }
+#ctl .rb.sm .ico, #p-ctl .rb.sm .ico { width: 17px; height: 17px; }
+.viewbtn .ico.grid { width: 21px; height: 21px; filter: drop-shadow(0 1px 1px rgba(0,0,0,.45)); }
+.viewbtn.on { box-shadow: 0 0 0 2px #e8c26a, 0 0 10px rgba(232,194,106,.55); }
+.slotcard .sicon, .seasoncard .sicon { width: 64px; height: 64px; object-fit: contain; display: block; margin: 0 auto 2px; }

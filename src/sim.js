@@ -6,7 +6,7 @@
 // the heroes who settle them. Milestone 4: the Wither, Auger raids, the Processed, and bands.
 // Quarter names, bonuses, every hero line, band names and threat numbers are drafts for Eric.
 
-export const VERSION = '0.26.1';
+export const VERSION = '0.27.0';
 export const SAVE_KEY = 'lr-save';
 
 // The Wellon year as the game counts it, from planting to the end of winter. Month names are
@@ -1721,14 +1721,14 @@ export const LORD_CLASSES = {
       { id: 'goodwill', name: 'Open the hall', lv: 4, rest: 42, text: 'Feed and hear the folk at the keep. Spirits rise by 12.' },
       { id: 'audit', name: 'Mend the ledgers', lv: 7, rest: 70, text: 'Every worn building is mended halfway back to whole.' },
     ] },
-  marshal: { name: 'Marshal', icon: 'ic-muster', blurb: 'A soldier. Bands fight harder and heal faster.',
+  marshal: { name: 'Marshal', icon: 'ic-muster-banner', blurb: 'A soldier. Bands fight harder and heal faster.',
     gift: 'arms', per: 0.04, giftText: (v) => `Bands fight ${v} in 100 harder`,
     deeds: [
       { id: 'rally', name: 'Rally the bands', lv: 1, rest: 21, text: 'Every band is healed to full.' },
       { id: 'drill', name: 'Hard drill', lv: 4, rest: 35, text: 'Every band still training is ready at once.' },
       { id: 'charge', name: 'Lead the charge', lv: 7, rest: 56, text: 'For the next 7 days, bands fight half again as hard.' },
     ] },
-  mason: { name: 'Master builder', icon: 'ic-stone', blurb: 'Grew up among masons. Building goes faster and buildings wear more slowly.',
+  mason: { name: 'Master builder', icon: 'ic-stoneblock', blurb: 'Grew up among masons. Building goes faster and buildings wear more slowly.',
     gift: 'build', per: 0.05, giftText: (v) => `Building ${v} in 100 faster`,
     deeds: [
       { id: 'allhands', name: 'All hands', lv: 1, rest: 28, text: 'Every building site jumps ahead by 4 days of work.' },

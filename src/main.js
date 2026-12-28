@@ -1510,7 +1510,7 @@ const NO_ART = new Set();
 for (const h of G.HERO_ORDER) if (!NO_ART.has(h)) for (const k of ['pt', 'fg']) { const im = new Image(); im.src = `art/${k}-${h}.webp`; im.onload = () => { dirty = true; }; HIMG[k + h] = im; }
 // Painted pieces from the Wellon art kit, where the kit already has them. Each has a snowy copy made once, for winter.
 const ART = {};
-for (const n of ['lr-wall1', 'lr-wall2', 'lr-wall3', 'lr-wall-broken', 'lr-stakes', 'lr-archers1', 'lr-archers2', 'lr-archers3', 'lr-hill1', 'lr-hill2', 'lr-hill3', 'lr-tuft1', 'lr-tuft2', 'lr-wheatrow', 'ic-season', 'ic-saves', ...['drill', 'butts', 'course', 'staffs'].flatMap((k) => [1, 2, 3].map((i) => `lr-${k}${i}`)), 'ic-battle', 'fx-clash', 'lr-milestone', 'lr-standard', 'hs-pine', 'hs-pine2', 'fx-pebbles', 'fx-tuft', 'fg-militia', 'fg-processed', 'fg-auger', 'hs-cottage1', 'hs-cottage2',
+for (const n of ['lr-wall1', 'lr-wall2', 'lr-wall3', 'lr-wall-broken', 'lr-stakes', 'lr-archers1', 'lr-archers2', 'lr-archers3', 'lr-hill1', 'lr-hill2', 'lr-hill3', 'lr-tuft1', 'lr-tuft2', 'lr-wheatrow', 'ic-season', 'ic-saves', 'ic-sheaf', 'ic-logs', 'ic-stoneblock', 'ic-villagers', 'ic-heart', 'ic-charter-seal', 'ic-feast-table', 'ic-muster-banner', 'ic-field', ...['drill', 'butts', 'course', 'staffs'].flatMap((k) => [1, 2, 3].map((i) => `lr-${k}${i}`)), 'ic-battle', 'fx-clash', 'lr-milestone', 'lr-standard', 'hs-pine', 'hs-pine2', 'fx-pebbles', 'fx-tuft', 'fg-militia', 'fg-processed', 'fg-auger', 'hs-cottage1', 'hs-cottage2',
   'lr-gr-grass', 'lr-gr-hill', 'lr-gr-rock', 'lr-gr-wither', 'lr-sky-spring', 'lr-sky-summer', 'lr-sky-autumn', 'lr-sky-winter',
   'lr-longhouse', 'lr-granary', 'lr-granary2', 'lr-granary3', 'lr-woodcut', 'lr-woodcut2', 'lr-woodcut3', 'lr-quarry', 'lr-quarry2', 'lr-quarry3',
   'lr-counting', 'lr-counting2', 'lr-counting3', 'lr-market', 'lr-market2', 'lr-market3', 'lr-keep', 'lr-farm', 'lr-farm2', 'lr-forge', 'lr-forge2', 'lr-forge3',
@@ -1578,7 +1578,7 @@ function paintedBuilding(c, kind, level, px, py, m) {
   if (kind === 'mine' && !art(n)) { const g = greyed(MINE_STANDIN[level], false); if (g) { const w = TILE * [1.2, 1.3, 1.4][level], h = w * g.height / g.width; c.drawImage(g, px + TILE / 2 - w / 2, py + TILE + 3 - h, w, h); return true; } n = null; }
   if (!n || kind === 'field') return false;
   const sz = G.sizeOf(kind);
-  const w = kind === 'keep' ? TILE * 2.15 : kind === 'well' ? TILE * 0.78 : TILE * [1.2, 1.3, 1.4][level];
+  const w = kind === 'keep' ? TILE * 2.15 : kind === 'well' ? TILE * 0.78 : kind === 'wall' ? TILE * 1.34 : kind === 'stakes' ? TILE * 1.2 : kind === 'archers' ? TILE * [1.1, 1.2, 1.25][level] : TILE * [1.2, 1.3, 1.4][level];
   const ok = pieceW(c, n, px + TILE * sz / 2, py + TILE * sz + 3, w, m);
   if (ok && STAND_IN[kind]) piece(c, STAND_IN[kind], px + TILE * 0.82, py + TILE * 0.98, TILE * 0.62, m);
   return ok;
@@ -1597,7 +1597,7 @@ function iconFor(kind, level = 0) {
   const m = month(), winter = m === 9 || m === 10;
   const n = BART[kind] && BART[kind][level];
   const key = `${kind}|${level}|${winter ? 1 : 0}|${n && art(n) ? 1 : 0}|${art('lr-farm') ? 1 : 0}`;
-  let url = ICONS.get(key);
+  let url = kind === 'field' && level === 0 && art('ic-field') ? 'art/ic-field.webp' : ICONS.get(key);
   if (!url) { url = drawIcon(kind, level, m); ICONS.set(key, url); }
   const im = document.createElement('img'); im.src = url; im.alt = ''; im.width = 46; im.height = 40; im.className = 'ic';
   return im;
@@ -2588,7 +2588,7 @@ function showSlots(back) {
     r.append(info, acts); list.append(r);
   }
   const b = el('div', 'cbtns'); b.append(btn('big bone', 'Back', () => back()));
-  showCard([el('h2', null, 'Saved Reaches'), el('div', 'kick', 'Three Reaches can be kept on this device'), rule(), list, b], false, 'wide slotcard');
+  showCard([...(art('ic-saves') ? [artImg('ic-saves', 'sicon')] : []), el('h2', null, 'Saved Reaches'), el('div', 'kick', 'Three Reaches can be kept on this device'), rule(), list, b], false, 'wide slotcard');
 }
 // Back to Ouldeon's library, where every Wellon game is a book. The Reach is saved first.
 function libraryBtn() {
@@ -2936,7 +2936,7 @@ function showScene(sc) {
       el('p', 'tiny', 'The Reach is yours to keep building for as long as you like.'), b]);
   }
 }
-const PEDLAR_IC = { grain: 'lr-purse', ore: 'ic-ore', timber: 'ic-timber', stone: 'ic-stone', seed: 'ic-seed', tonic: 'ic-tonic' };
+const PEDLAR_IC = { grain: 'lr-purse', ore: 'ic-ore', timber: 'ic-logs', stone: 'ic-stoneblock', seed: 'ic-seed', tonic: 'ic-tonic' };
 const RELIC_ICON = { horn: 'ic-relic-horn', plough: 'ic-relic-plough', level: 'ic-relic-level', charter: 'ic-relic-charter', lamp: 'ic-relic-lamp', bell: 'ic-relic-bell' };
 function relicImg(r) {
   const n = RELIC_ICON[r];
