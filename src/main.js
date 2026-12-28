@@ -2573,13 +2573,13 @@ function showSlots(back) {
   for (let n = 1; n <= SLOTS; n++) {
     const t = loadSave(n);
     const r = el('div', 'slot' + (n === SLOT && S ? ' cur' : ''));
-    const info = el('div', 'sinfo'); info.append(el('b', null, t ? G.mapOf(t).name : `Reach ${n}`), el('small', null, t ? slotLine(t).replace(/^[^,]*, /, '') : 'Empty'));
+    const info = el('div', 'sinfo'); info.append(el('b', null, t ? G.mapOf(t).name : `Reach ${n}`), el('small', null, t ? slotLine(t).replace(/^[^,]*, /, '') : broken[n] ? 'This save couldn\u2019t be read. A copy is kept on this device.' : 'Empty'));
     if (t && t.savedAt) info.append(el('small', 'when', `Saved ${new Date(t.savedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${new Date(t.savedAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`));
     const acts = el('div', 'sacts');
     if (t) {
       acts.append(btn('bb sm', n === SLOT && S ? 'Playing' : 'Play', () => { if (n === SLOT && S) { hideCard(); return; } if (S) save(); setSlot(n); S = null; begin(loadSave(n)); }));
       const c = btn('bb sm', clearArm === n ? 'Tap again' : 'Clear', () => {
-        if (clearArm === n) { clearArm = 0; try { localStorage.removeItem(slotKey(n)); } catch { /* private */ } if (n === SLOT && S) { S = null; document.body.classList.add('titled'); showTitle(); return; } showSlots(back); }
+        if (clearArm === n) { clearArm = 0; clearSlot(n); if (n === SLOT && S) { S = null; document.body.classList.add('titled'); showTitle(); return; } showSlots(back); }
         else { clearArm = n; showSlots(back); setTimeout(() => { if (clearArm === n) { clearArm = 0; } }, 3000); }
       });
       if (n === SLOT && S) c.disabled = false;
@@ -3542,8 +3542,61 @@ const SLOTS = 3;
 const slotKey = (n) => (n === 1 ? G.SAVE_KEY : `${G.SAVE_KEY}-${n}`);
 let SLOT = (() => { try { const n = Number(localStorage.getItem('lr-slot')); return n >= 1 && n <= SLOTS ? n : 1; } catch { return 1; } })();
 function setSlot(n) { SLOT = n; try { localStorage.setItem('lr-slot', String(n)); } catch { /* private */ } }
-function save() { if (!S) return; try { S.savedAt = Date.now(); const { logCount, ...rest } = S; void logCount; localStorage.setItem(slotKey(SLOT), JSON.stringify(rest)); } catch { /* full or private */ } }
-function loadSave(n = SLOT) { try { const t = localStorage.getItem(slotKey(n)); return t ? G.restore(t) : null; } catch { return null; } }
+// Every save is kept twice: in localStorage and in IndexedDB. Safari gives each site one small localStorage
+// (about 5 MB, shared by every Wellon game on gunderse.github.io), and once it is full a save fails without a word,
+// so the next Carry on would load an old Reach. IndexedDB has far more room. Loading takes the newest copy that reads,
+// a spare from ten or more minutes earlier is kept, and a save that can't be read is copied aside, never overwritten.
+const IDB = { db: null, map: {} };
+const storeReady = (async () => {
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch { /* older browser */ }
+  const open = new Promise((res) => {
+    try { const r = indexedDB.open('lost-reach', 1); r.onupgradeneeded = () => r.result.createObjectStore('saves'); r.onsuccess = () => res(r.result); r.onerror = () => res(null); r.onblocked = () => res(null); } catch { res(null); }
+  });
+  const db = await Promise.race([open, new Promise((r) => setTimeout(() => r(null), 2000))]);
+  if (!db) return;
+  IDB.db = db;
+  await new Promise((res) => {
+    try { const rq = db.transaction('saves', 'readonly').objectStore('saves').openCursor(); rq.onsuccess = () => { const c = rq.result; if (c) { IDB.map[c.key] = c.value; c.continue(); } else res(); }; rq.onerror = () => res(); } catch { res(); }
+  });
+})();
+function idbPut(key, text) {
+  IDB.map[key] = text;
+  if (!IDB.db) return Promise.resolve(false);
+  return new Promise((res) => { try { const tx = IDB.db.transaction('saves', 'readwrite'); tx.objectStore('saves').put(text, key); tx.oncomplete = () => res(true); tx.onerror = tx.onabort = () => res(false); } catch { res(false); } });
+}
+function idbDel(key) { delete IDB.map[key]; if (!IDB.db) return; try { IDB.db.transaction('saves', 'readwrite').objectStore('saves').delete(key); } catch { /* gone */ } }
+const savedAtOf = (text) => { const m = /"savedAt":(\d+)/.exec(text || ''); return m ? Number(m[1]) : 0; };
+let saveWarned = false;
+function warnSave() {
+  if (saveWarned) return; saveWarned = true;
+  toast('This browser has no room left to save your Reach. Use Save to a file in the menu to keep it safe.', 'bad');
+}
+function save() {
+  if (!S) return;
+  let text;
+  try { S.savedAt = Date.now(); const { logCount, ...rest } = S; void logCount; text = JSON.stringify(rest); } catch { return; }
+  const key = slotKey(SLOT), prev = IDB.map[key];
+  if (prev && S.savedAt - savedAtOf(IDB.map[key + '-spare']) > 600000 && G.restore(prev)) idbPut(key + '-spare', prev);
+  let ok = false;
+  try { localStorage.setItem(key, text); ok = true; } catch { /* full or private */ }
+  return idbPut(key, text).then((ok2) => { if (ok2 || ok) saveWarned = false; else warnSave(); });
+}
+const broken = {};
+function loadSave(n = SLOT) {
+  const key = slotKey(n);
+  let ls = null; try { ls = localStorage.getItem(key); } catch { /* private */ }
+  const texts = [ls, IDB.map[key], IDB.map[key + '-spare']].filter(Boolean);
+  let best = null, bestAt = -1;
+  for (const t of texts) { const r = G.restore(t); if (r && (r.savedAt || 0) > bestAt) { best = r; bestAt = r.savedAt || 0; } }
+  broken[n] = !best && texts.length > 0;
+  if (broken[n] && !IDB.map[key + '-broken']) idbPut(key + '-broken', texts[0]);
+  return best;
+}
+function clearSlot(n) {
+  const key = slotKey(n);
+  try { localStorage.removeItem(key); } catch { /* private */ }
+  idbDel(key); idbDel(key + '-spare');
+}
 // Save whenever the game is put away, so nothing since the last week is lost.
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') save(); });
 window.addEventListener('pagehide', save);
@@ -3636,7 +3689,7 @@ buildRoster();
 window.addEventListener('resize', resize);
 if (window.visualViewport) window.visualViewport.addEventListener('resize', resize);
 resize();
-showTitle();
+storeReady.then(showTitle, showTitle);
 requestAnimationFrame(frame);
 // Updates: when a new version is downloading, a small notice shows its progress; once it is ready the
 // player can restart into it. The Reach is saved first, so nothing is lost.
@@ -3647,8 +3700,8 @@ function updNotice(m) {
     upd.el.append(el('span', 'ut'), el('i', 'ub'), el('button', 'bb sm', 'Restart now'));
     upd.el.querySelector('i').append(el('b'));
     upd.el.querySelector('button').addEventListener('click', () => {
-      if (S) save(); upd.asked = true; upd.el.querySelector('.ut').textContent = 'Restarting\u2026';
-      navigator.serviceWorker.getRegistration().then((r) => { if (r && r.waiting) r.waiting.postMessage('lr-apply'); else location.reload(); });
+      upd.asked = true; upd.el.querySelector('.ut').textContent = 'Restarting\u2026';
+      Promise.resolve(S ? save() : null).then(() => navigator.serviceWorker.getRegistration()).then((r) => { if (r && r.waiting) r.waiting.postMessage('lr-apply'); else location.reload(); });
     });
     document.body.append(upd.el);
   }
