@@ -2286,7 +2286,7 @@ function tap(sx, sy) {
     buildArm = null; status('');
   }
   if (u && u.type === 'folk' && h && h.b && h.b.kind !== 'field') { const w = WALK.get(u.id); if (!w || w[1] < (h.b.y + G.sizeOf(h.b.kind)) * TILE - 2) u = null; }
-  if (u) { if (popUnit && popUnit.type === u.type && popUnit.id === u.id) closePop(); else { if (u.type === 'tower' || u.type === 'hold') Snd.select(u.type); openUnit(u.type, u.id); status(''); } return; }
+  if (u) { if (popUnit && popUnit.type === u.type && popUnit.id === u.id) closePop(); else { if (u.type === 'tower' || u.type === 'hold' || u.type === 'folk') Snd.select(u.type); openUnit(u.type, u.id); status(''); } return; }
   if (!h) { closePop(); return; }
   const { x, y, b } = h;
   const cur = popFor && G.buildingAt(S, popFor.x, popFor.y);

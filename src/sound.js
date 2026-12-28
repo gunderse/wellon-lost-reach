@@ -363,25 +363,37 @@ export const SAMPLES = {
   splash: ['build/splash', 1],
   flood: ['build/flood', 1],
 };
-// Eric's village set (27 Dec): each kind of building sounds its own way when tapped. [file, volume, longest]; a list
-// gives one per level. Kinds with no fitting recording yet keep the plain tap (their own sounds are being made).
+// Each kind of building has its own short sound when tapped (Eric's batch 9, made for this, 27 Dec), and so do the old
+// watchtowers and holds and one of the folk. [file, volume, longest]; a list gives one per level.
 const SELECT = {
-  keep: ['buildings/manor-house', 0.8, 1.6],
-  cottage: ['buildings/village-house', 0.8, 1.4],
-  granary: ['buildings/granary', 0.8, 1.4],
-  woodcut: ['buildings/carpenter', 0.8, 1.4],
-  counting: ['coins/coins', 0.8],
-  market: ['buildings/market-stall', 0.8, 1.4],
-  pasture: [['buildings/sheepfold', 0.8, 1.6], ['buildings/sheepfold', 0.8, 1.6], ['buildings/cowshed', 0.8, 1.6]],
-  well: ['buildings/village-well', 0.8, 1.6],
-  forge: ['buildings/blacksmith', 0.8, 1.5],
-  dock: ['birds/gull', 0.6, 1.5],
-  hall: ['buildings/inn', 0.8, 1.5],
-  keepers: ['buildings/chapel', 0.7, 1.8],
-  archers: ['combat/bow-shot', 0.9],
-  wall: [['doors/wood-barn-close', 0.8, 1.4], ['doors/stone-passage-close', 0.8, 1.4], ['doors/stone-citadel-close', 0.8, 1.6]],
-  tower: ['doors/stone-passage-open', 0.8, 1.6],
-  hold: ['doors/stone-tomb-open', 0.8, 1.8],
+  keep: ['lr/select-keep', 0.8],
+  field: ['lr/select-field', 1],
+  cottage: ['lr/select-cottage', 0.8],
+  granary: ['lr/select-granary', 0.8],
+  woodcut: ['lr/select-woodcut', 0.8],
+  quarry: ['lr/select-quarry', 0.9],
+  counting: ['lr/select-counting', 0.95],
+  market: ['lr/select-market', 0.8],
+  mine: ['lr/select-mine', 0.9],
+  fishery: ['lr/select-fishery', 0.8],
+  pasture: ['lr/select-pasture', 1],
+  drill: ['lr/select-drill', 0.9],
+  butts: ['lr/select-butts', 0.8],
+  course: ['lr/select-course', 0.8],
+  staffs: ['lr/select-staffs', 0.9],
+  wall: [['lr/select-wall', 0.8], ['lr/select-wall-stone', 0.8]], // the palisade is timber; the stone wall and battlement are stone
+  stakes: ['lr/select-stakes', 0.8],
+  archers: ['lr/select-archers', 0.8],
+  well: ['lr/select-well', 0.8],
+  forge: ['lr/select-forge', 0.9],
+  dock: ['lr/select-dock', 0.8],
+  roofs: ['lr/select-roofs', 0.8],
+  hall: ['lr/select-hall', 0.8],
+  lodge: ['lr/select-lodge', 0.8],
+  keepers: ['lr/select-keepers', 0.8],
+  tower: ['lr/select-tower', 0.8],
+  hold: ['lr/select-hold', 0.8],
+  folk: ['lr/select-folk', 0.8],
 };
 // Now and then, a farm animal across the Reach once there are pens, and a gull on the shore.
 const CALLS = { farm: [['animals/sheep', 0.35], ['animals/lamb-distant', 0.4], ['animals/cow', 0.3], ['animals/sheep-flock', 0.3]], shore: [['birds/gull', 0.3]] };
